@@ -97,6 +97,6 @@ if (dossierText.includes('[Cut at ') || textBytes > TEXT_MAX_BYTES) {
 writeFileSync(join(out, 'dossier.json'), dossierBytes);
 
 process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.counts.early} early, ${radar.counts.off_list} off-list; ${radar.counts.live} with a token, ${radar.counts.product} products and ${radar.counts.family} family entries set aside)\n` +
+  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.counts.clean} clean, ${radar.counts.flagged_watchlist} watchlist flagged; ${radar.counts.early} early, ${radar.counts.off_list} off-list; ${radar.counts.live} with a token, ${radar.counts.product} products, ${radar.counts.family} family, ${radar.counts.pegged} pegged-asset and ${radar.counts.chain_native} chain-native set aside)\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${pages.length} files, ${textBytes}/${TEXT_MAX_BYTES} dossier text bytes), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')} (${dossierBytes.length}/${DOSSIER_MAX_BYTES} bytes)\n`,
 );
