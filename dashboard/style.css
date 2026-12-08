@@ -40,7 +40,7 @@ th[aria-sort] button::after{content:"\2193";margin-left:4px;color:var(--a)}th[ar
 .rank{width:52px;font-weight:600}.who{white-space:normal!important;line-height:1.3}.who button{padding:0;border:0;background:none;font-weight:600;text-align:left}.who b,.steps b,.terms dt,.value b,.equation b,.cv-strip dd,.pills dd,.totals dd{font-weight:600}
 .who small,.sub,.build small,.check,.totals dt,.steps span,.build thead th{font-size:11.5px}.who small,.sub,.build small{display:block;line-height:1.3;font-weight:400}.who .dot{margin-left:6px;vertical-align:1px}
 .tag{margin-left:6px;padding:1px 5px;border:1px solid var(--ls);border-radius:4px;color:var(--s);font-size:11px;white-space:nowrap;font-weight:400}
-.tag.pays{border-color:#2f5c4d;color:var(--up)}.tag.trial{border-color:var(--ad);color:var(--a)}
+.tag.pays{border-color:#2f5c4d;color:var(--up)}.tag.trial,.tag.flag{border-color:var(--ad);color:var(--a)}
 .value{display:grid;grid-template-columns:54px 1fr;align-items:center;gap:10px;min-width:146px}.value>div:last-child{text-align:right}.value b,.equation b{color:var(--a)}
 .track{height:5px;border-radius:0 3px 3px 0;background:var(--r)}.track i{display:block;height:100%;min-width:2px;border-radius:0 3px 3px 0;background:var(--a)}
 .empty{padding:48px 24px;text-align:center;color:var(--s)}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--lv)}.dot.on{background:var(--a)}

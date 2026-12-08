@@ -4,9 +4,9 @@
 [![make.fun rank](https://make.fun/badge/token-radar-01/kooboven-commits/token-radar/rank.svg)](https://make.fun/bounty/token-radar-01)
 [![make.fun reward](https://make.fun/badge/token-radar-01/kooboven-commits/token-radar/reward.svg)](https://make.fun/bounty/token-radar-01)
 
-A static, offline dashboard that ranks protocols with no token on record by a Huber implied-valuation model (`radar-5`), with leave-one-out uncertainty ranges, Platt-calibrated peer odds, seeded refit-stability rank ranges, and break-even pro-rata farm plans. An entry for make.fun's [token-radar-01 bounty](https://make.fun/bounty/token-radar-01).
+A static, offline dashboard that ranks protocols with no token on record by what their token would be worth if priced like the live tokens in the same snapshot (`radar-5`), paired with realistic error ranges, peer-beating odds, and concrete break-even farm plans. An entry for make.fun's [token-radar-01 bounty](https://make.fun/bounty/token-radar-01).
 
-On the 14 November 2026 snapshot (758 protocols ≥ $5M TVL), it ranks **189 protocols**: all **40/40** on the watchlist, **132** early protocols below the $50M floor, and **17** above the floor that DefiLlama leaves off the watchlist because they record a parent protocol. The **416** protocols that already record a token are kept off the ranking and shown in the *Token trades* tab.
+On the 14 November 2026 snapshot (758 protocols ≥ $5M TVL), it ranks **171 protocols**: **165 clean** pre-token candidates plus **6** flagged watchlist caveats kept for **40/40** watchlist coverage (**117** early protocols below the $50M floor and **14** off-list protocols above the floor that DefiLlama leaves off the watchlist because they record a parent protocol). The **416** protocols that already record a token are kept off the ranking and shown in the *Token trades* tab, while **171** non-watchlist wrappers, same-family entries, pegged-asset tickers, and chain-native modules are excluded by generic snapshot-field rules.
 
 ## Run it
 
@@ -19,11 +19,17 @@ MAKEFUN_OUTPUT_DIR=/tmp/radar-out node main.ts --input path/to/snapshot.json
 
 Then open `/tmp/radar-out/dashboard/index.html`. With no arguments it reads `/input/snapshot.json` and writes to `/output`. Every run is deterministic and byte-identical. `main.ts` fails hard if dossier text would truncate or if `dossier.json` exceeds the 1.5 MiB gate limit.
 
-Any view can be linked by hash: `#p=r25` opens a protocol detail modal, `#watch=1&pays=1&sort=be&dir=asc` filters to paying watchlist plans sorted by break-even, `#tab=live` shows live tokens, and `#tab=method` opens the full methodology and CV audit.
+Any view can be linked by hash: `#p=r25` opens a protocol detail modal, `#watch=1&pays=1&sort=be&dir=asc` filters to paying watchlist plans sorted by break-even, `#list=clean` hides flagged watchlist caveats, `#tab=live` shows live tokens, and `#tab=method` opens the full methodology and accuracy audit.
+
+## Plain-language guide to the methods
+
+Only snapshot fields enter the model. No protocol name or slug appears in the model, and every parameter is refitted from the snapshot's **88** comparable live tokens (non-product protocols with `mcap_usd > 0` and `tvl_usd > 0`). Three standard statistical tools keep the estimates honest:
+
+- **Huber regression (outlier-resistant curve fit):** Fits the relationship between market cap and TVL like ordinary regression on log scales, except extreme outliers are automatically downweighted (Huber IRLS, $\delta = 1.345 \times \text{MAD}$, with L2 regularization) so a handful of unusually large or tiny tokens cannot pull the valuation curve off course.
+- **Leave-one-out (LOO) error bands:** Hides one live token at a time, refits the entire model on the other 87, and measures the real miss on the hidden token across all 88 live comparables. The middle 50% (`0.37×` to `2.66×`) and 80% (`0.08×` to `11.06×`) of those real held-out errors form every protocol's dollar range.
+- **Platt scaling (calibrated peer odds):** Smoothly converts each implied value into a 0–100% probability (via L2-regularized logistic calibration on out-of-fold scores) of clearing the `$8.87M` live-peer median market cap *if* a token trades. It is a monotonic re-expression of implied value shown only in the detail view — never a prediction of whether or when a token will launch.
 
 ## Value model (`radar-5`)
-
-Only snapshot fields enter the model. No protocol name or slug appears in the model, and every regression parameter, category/sector factor, leave-one-out range, and Platt calibration curve is refitted from the snapshot's **88** comparable live tokens (non-product protocols with `mcap_usd > 0` and `tvl_usd > 0`).
 
 Each protocol's implied value is a single multiplicative product:
 
@@ -34,20 +40,35 @@ V = size_curve(TVL) × category_factor × growth_tilt × age_factor × chains_fa
 | Term | Formulation | 2026-11-14 snapshot (`n = 88`) |
 | --- | --- | --- |
 | **Size curve (TVL)** | Huber IRLS ($\delta = 1.345 \times \text{MAD}$, 25 iterations) with L2 penalty `[0, 0.5, 25, 25, 25]` fitted on live comparables after dividing out the growth tilt | `$16.02M × (TVL / $100M)^0.419` ($\beta_0 = 16.5894$, $\beta_1 = 0.4189$) |
-| **Category (shrunk to sector)** | Median residual shrunk toward 0 at the sector level by $n/(n+14)$ ($n \ge 3$), then category residual shrunk toward its sector by $n/(n+18)$ ($n \ge 3$), capped at 10× | 98/189 ranked rows sit in sparse categories ($n < 3$ live) and inherit their sector factor directly (e.g. Derivatives and Prediction Market inherit Trading `×1.80`, above Dexs `×1.55`) |
+| **Category (blended to sector)** | Median residual shrunk toward 0 at the sector level by $n/(n+14)$ ($n \ge 3$), then category residual shrunk toward its sector by $n/(n+18)$ ($n \ge 3$), capped at 10× | 87/171 ranked rows sit in sparse categories ($n < 3$ live) and inherit their sector factor directly (e.g. Derivatives and Prediction Market inherit Trading `×1.80`, above Dexs `×1.55`) |
 | **7-day growth (stated judgement)** | $1 + 0.20 \cdot \tanh((\text{change\_7d} - \text{live median}) / 25)$, neutral (`1.00`) when unreported | Stated positive judgement (±20% cap; live median `−9.19%`). The 88-token snapshot neither supports nor contradicts a small positive tilt; rising 7d TVL strictly increases implied value |
 | **Age on record (fitted)** | Fitted log-age term clamped below at the live 5th percentile (`205.7d`) plus a fitted indicator for undated (`listed_at = null`) protocols | $\beta_{\text{age}} = -0.1613$, $\beta_{\text{undated}} = -0.2009$ (live median `852d`). Longer time without a token lowers implied value |
 | **Chains deployed (fitted)** | Fitted $\log_2(\max(1, \text{chains}))$ term | $\beta_{\text{chains}} = -0.1278$ (retaining chains improves CV typical miss) |
 
 ### Uncertainty ranges, refit stability & peer odds
 
-- **Leave-one-out value ranges:** Out-of-fold LOO residual quantiles give empirical 50% (`0.37×` to `2.66×`) and 80% (`0.08×` to `11.06×`) ranges around each row's implied value. These are empirical leave-one-out quantiles (not a formal conformal guarantee); 5×5 CV empirical coverage is **49.5%** (50% target) and **77.5%** (80% target).
-- **Rank if model is refitted (`rank_low`–`rank_high`):** 200 seeded resamples of the 88 live comparables (`seed = 20261114`) refit the Huber model and record each protocol's 10th–90th percentile rank. This measures **model refit stability only**, not full token-level uncertainty (adding per-token residual noise widens rank #1 from `1–5` to roughly `5–130`; use the dollar ranges for token-level uncertainty).
-- **Peer odds (`peer_odds`, detail view only):** Strictly respecting bounty rules, this model **never predicts whether or when a token will issue**. L2-regularized **Platt scaling** maps implied value monotonically into $P(\text{mcap} \ge \$8.87\text{M} \mid \text{token trades})$, the conditional probability of clearing the live-peer median market cap. Because it is a monotonic re-expression of implied value, it is shown only in the detail view and not as a redundant board column.
+- **Leave-one-out value ranges:** Empirical held-out LOO residual quantiles give 50% (`0.37×` to `2.66×`) and 80% (`0.08×` to `11.06×`) ranges around each row's implied value. These are empirical held-out quantiles (not a formal conformal guarantee); 5×5 CV empirical coverage is **49.5%** (50% target) and **77.5%** (80% target).
+- **Rank stability (`rank_low`–`rank_high`):** 200 seeded resamples of the 88 live comparables (`seed = 20261114`) refit the Huber model and record each protocol's 10th–90th percentile rank. This measures **model refit stability only**, not full token-level uncertainty (adding per-token residual noise widens rank #1 to roughly `5–130`; use the dollar ranges for token-level uncertainty).
+- **Peer odds (`peer_odds`, detail view only):** Strictly respecting bounty rules, this model **never predicts whether or when a token will issue**. Platt scaling maps implied value monotonically into $P(\text{mcap} \ge \$8.87\text{M} \mid \text{token trades})$.
 
-## Cross-validation & honest error reporting
+## Eligibility filtering & snapshot limits
 
-Coefficients, medians, category/sector factors, leave-one-out ranges, and Platt parameters are refitted inside every training fold. However, the model family, regularization penalties, and shrinkage constants were selected on the same **88** comparable tokens, so fixed-setting CV slightly flatters out-of-sample error. Both fixed-setting CV and properly nested selection CV are reported below on the same 88 comparables:
+All filtering relies strictly on generic snapshot fields (`mcap_usd`, `gecko_id`, `symbol`, `category`, `chains`, and general name/ticker syntax) — **zero hardcoded protocol names**:
+
+| Rule | Snapshot fields used | Non-watchlist effect | Watchlist effect (40/40 gate) |
+| --- | --- | --- | --- |
+| **Live token on record** | `mcap_usd`, `gecko_id`, or `symbol` present | Moved to *Token trades* tab (`−416`) | None (all 40 record no token) |
+| **Products, wrappers & exchanges** | `category` in wrapper/bridge/staking/BTC-wrapper set (`Stablecoin Wrapper`, `Anchor BTC`, `Decentralized BTC`, etc.), version suffix (`V2`, `2.0`), `wrapped`/`staked` word, or major CEX prefix | Excluded (`−151`) | Flagged `Asset wrapper` (`Saturn`) |
+| **Same-family live token** | Leading word of `name` matches a live protocol's ticker, `gecko_id`, or second word | Excluded (`−6`) | Flagged `MEZO trades` (`Mezo Earn`) |
+| **Pegged-asset ticker** | General ticker pattern in `name` (`thUSD`, `USDD`, `avUSD`, `YUSD`, `avETH`, `FIUSD`, etc.) | Excluded (`−5`, incl. **Theo Network thUSD**) | Flagged `Pegged asset` (incl. **USDD**) |
+| **Chain-native module / subnet** | Leading word of `name` (`≥ 3` chars) matches leading word of one of its own deployed `chains` | Excluded (`−9`, e.g. Stellar DEX, Plasma One, XION Finance) | Flagged `Chain-native` (**Bittensor dTAO**, **Plume Vaults**, **Noble**) |
+
+- **Why 6 watchlist rows are flagged instead of dropped:** The bounty gate requires **40/40** watchlist coverage in `board.json`. Keeping those 6 rows ranked with `eligible: false`, an amber caveat badge on the board, a warning banner in the detail modal, and a one-click **Clean pre-token** status filter (`#list=clean`, **165** clean rows) preserves 40/40 coverage without misleading readers.
+- **Snapshot-field limits:** DefiLlama's 10 snapshot fields omit `parentProtocol`, an external L1-token flag, and an explicit stablecoin flag. Protocols whose token trades off-record under an unrelated chain string (e.g. `XRPL DEX` deployed on `Ripple`, or an off-list protocol whose parent token sits outside the ≥$5M TVL snapshot) cannot be detected cleanly from snapshot fields alone and remain noted as a data limit.
+
+## Out-of-sample checks & honest error reporting
+
+Coefficients, medians, category/sector factors, LOO bands, and Platt curves are refitted inside every training fold. Because the model family, regularization penalties, and shrinkage constants were selected on the same **88** comparable tokens, fixed-setting CV slightly flatters out-of-sample error. Both fixed-setting CV and nested selection CV are reported below on the same 88 comparables:
 
 | Model | Protocol | Typical miss | MAE (log) | RMSE (log) | OOF R² | Spearman ρ | 50% cov |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -58,26 +79,26 @@ Coefficients, medians, category/sector factors, leave-one-out ranges, and Platt 
 | Old `radar-3` (full formula) | 5×5 CV | 3.36× | 1.558 | 2.053 | 0.012 | 0.239 | 43.6% |
 | Round 1 `radar-4` (3-model ensemble) | LOO | 2.90× | 1.469 | 1.964 | 0.095 | 0.379 | 48.9% |
 | Round 1 `radar-4` (3-model ensemble) | 5×5 CV | 3.02× | 1.480 | 1.975 | 0.086 | 0.350 | 49.5% |
-| **Round 2 `radar-5` (Huber + 20% tilt)** | **LOO** | **2.71×** | **1.457** | **1.967** | **0.094** | **0.384** | — |
-| **Round 2 `radar-5` (Huber + 20% tilt)** | **5×5 CV** | **2.83×** | **1.473** | **1.979** | **0.082** | **0.354** | **49.5%** |
+| **Round 2–3 `radar-5` (Huber + 20% tilt)** | **LOO** | **2.71×** | **1.457** | **1.967** | **0.094** | **0.384** | — |
+| **Round 2–3 `radar-5` (Huber + 20% tilt)** | **5×5 CV** | **2.83×** | **1.473** | **1.979** | **0.082** | **0.354** | **49.5%** |
 | Nested selection (`radar-5` Huber, 15 settings) | 8×5-fold | **2.97×–3.06×** | 1.505–1.527 | 2.013–2.036 | — | — | — |
 | Nested selection (`radar-4` ensemble, 105 settings) | 8×5-fold | **3.07×–3.13×** | 1.515–1.525 | 2.007–2.029 | — | — | — |
 
 **Additional CV notes:**
 - **Growth tilt check:** Removing the tilt (`c = 0`) gives LOO `2.83×` (MAE `1.460`) and 5×5 `2.94×` (MAE `1.475`), vs `2.71×` / `2.83×` with `c = 0.20` — the positive judgement tilt does not worsen CV.
-- **Deposit-receipt check:** Excluding the 4 tokens with $|\ln(\text{mcap}/\text{TVL})| < 0.02$ (Looped Hype, Mansory, sDAI, XSY) worsened LOO error on the remaining 84 tokens (`2.83×` / MAE `1.507` vs `2.73×` / MAE `1.497` when trained on all 88), so all 88 non-product comparables are retained.
+- **Deposit-receipt check:** Excluding the 4 tokens with $|\ln(\text{mcap}/\text{TVL})| < 0.02$ worsened LOO error on the remaining 84 tokens (`2.83×` / MAE `1.507` vs `2.73×` / MAE `1.497`), so all 88 non-product comparables are retained.
 - **Platt peer odds (5×5 CV):** Brier **0.2230** vs base **0.2502**, ECE **0.0449**, ROC-AUC **0.707** (LOO 90% CI **0.61–0.80**).
 
 ## Break-even pro-rata farm planner
 
-Each protocol receives **6 or 7** concrete, costed, timed steps (122 rows with 6 steps, 67 with 7 steps) driven by its category playbook, cheapest well-served chain, TVL, age, and 7-day drawdown:
+Each protocol receives **6 or 7** concrete, costed, timed steps (107 rows with 6 steps, 64 with 7 steps) driven by its category playbook, cheapest well-served chain, TVL, age, and 7-day drawdown:
 
 - **Scenario rate:** `rate = 0.10 × implied_value / TVL` (illustrative 10% pro-rata airdrop share).
-- **Capital limit:** `limit = min($1,000, 0.1% of TVL)`, halved (`$500`) when listed under 180 days.
-- **Real-plan sizing:** Real step fees (including chain gas, protocol fees, rounding, and multi-chain spread when applicable) are evaluated on `$100, $150, ...` up to `limit`.
-  - When at least one size clears fees (`rate × size >= fees`), capital is set to the first paying step at least `2×` break-even (or the largest paying step under `limit`). By construction, **0 of 157** paying plans lose on the central 10% scenario.
-  - Otherwise, the protocol is labelled **"Does not pay at this size"**, displays its real break-even (up to `$20,000`, or `None`), and emits a `$100` trial plan.
-- **Coverage on 2026-11-14 snapshot:** **157 / 189** protocols pay at sized capital (**20 / 40** watchlist; median paying size `$400`, median net `+$8.02`), up from 96/189 (3/40 watchlist) in round 1 and 6/189 (0/40 watchlist) in the original submission.
+- **Retail capital cap:** `limit = min($1,000, 0.1% of TVL)`, halved (`$500`) when listed under 180 days.
+- **Real-plan sizing & break-even reporting:** Real step fees (chain gas, protocol fees, rounding, and multi-chain spread) are evaluated on `$100, $150, ...` up to `limit`.
+  - When at least one size clears fees inside the retail cap (`rate × size >= fees`), capital is set to the first paying step at least `2×` break-even (or the largest paying step under `limit`). By construction, **0 of 140** paying plans lose on the central 10% scenario.
+  - Giant-TVL leaders dilute pro-rata yield per dollar, so clearing fixed fees requires more than the `$1,000` retail cap (e.g., `#1 Sentora Curator` needs **$2,000** to break even; `#2 Bittensor dTAO` needs **$1,450**; `#4 Steakhouse Financial` needs **$4,500**). For these **31** rows, the board states exact break-even capital directly (evaluated up to `$50,000`: **27** rows have a finite break-even from `$550` to `$25,000`; **4** rows note **Points only** where proportional fees exceed the 10% pro-rata yield) and pairs it with a `$100` starter probe displaying its honest negative net.
+- **Coverage on 2026-11-14 snapshot:** **140 / 171** protocols pay inside the retail cap (**20 / 40** watchlist; **137 / 165** clean; median paying size `$400`, median net `+$8.40`).
 - **Honest risk disclosure:** The entire deposit is exposed to smart-contract, oracle, depeg, or exit risk; dollar profits on `$200–$1,000` positions are modest (often a few dollars for 1–2 hours of work); fee budgets are estimates, not live quotes. Not financial advice.
 
 ## Limitations
@@ -88,18 +109,18 @@ Each protocol receives **6 or 7** concrete, costed, timed steps (122 rows with 6
 
 ## Files
 
-Dashboard source files are named so model and farm code sort first inside the 65,536-byte dossier text cap (currently **61,953 bytes**, 0 bytes cut):
+Dashboard source files are named so model and farm code sort first inside the 65,536-byte dossier text cap (currently **64,942 bytes**, 0 bytes cut; `dossier.json` **639,553 / 1,572,864 bytes**):
 
 | Path | What it does |
 | --- | --- |
 | `main.ts` | Reads snapshot, builds board/data/dossier, hard-fails on dossier truncation or >1.5 MiB |
-| `lib/model.ts` | Snapshot parser, eligibility rules, 5×5 CV audit, board builder & gate validator |
+| `lib/model.ts` | Snapshot parser, generic eligibility rules & watchlist caveat flags, 5×5 CV audit, board builder & gate validator |
 | `lib/playbooks.ts` | 23 category-level farm plan templates |
 | `dashboard/a-model.js` | Shared Huber value model (`radar-5`), growth tilt, sector→category shrinkage, Platt odds & refit stability |
-| `dashboard/b-farm.js` | Shared break-even pro-rata farm sizer & 6–7 step planner |
-| `dashboard/c-app.js`, `index.html`, `style.css` | Static offline UI with itemized detail breakdown, sortable break-even column & "Pays at this size" filter |
+| `dashboard/b-farm.js` | Shared break-even pro-rata farm sizer & 6–7 step planner (break-even grid up to $50k) |
+| `dashboard/c-app.js`, `index.html`, `style.css` | Static offline UI with plain-language guides, caveat badges, clean-only filter, break-even display & itemized detail view |
 | `screenshots/` | Four 1440×1000 captures: board, detail (`R25`), filtered watchlist paying plans sorted by break-even, and live tokens tab |
 | `vendor/makefun-board.ts` | Vendored make.fun dossier library, unchanged |
 | `.makefun/owner.json` | Repository claim file, unchanged |
 
-`main.ts` and the browser execute the exact same `dashboard/a-model.js` and `dashboard/b-farm.js`; on load, the page recomputes all 189 rows and verifies 189/189 exact dollar agreement with `board.json`.
+`main.ts` and the browser execute the exact same `dashboard/a-model.js` and `dashboard/b-farm.js`; on load, the page recomputes all 171 rows and verifies 171/171 exact dollar agreement with `board.json`.
