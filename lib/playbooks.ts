@@ -1,5 +1,5 @@
 // The farm playbooks: one per kind of protocol, chosen by category and never by name. The planner in
-// dashboard/farm.js picks the first whose `on` pattern matches the category, fills it in from the
+// dashboard/b-farm.js picks the first whose `on` pattern matches the category, fills it in from the
 // protocol's record, and adds the funding, test, exit level, costs and times.
 //
 // In the text: {n} the protocol, {c} the chain, {cap} the position on that chain, {half} half of it, {gas} the gas coin.

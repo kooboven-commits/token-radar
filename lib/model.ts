@@ -1,35 +1,16 @@
 // The token radar's board: one snapshot of the protocol universe in, one ranked board out.
 //
-// The work is split so that the board and the page can never disagree:
-//
-//   dashboard/model.js  the value model: calibrate() fits it to the snapshot's live tokens, score() prices a row
-//   dashboard/farm.js   the farm planner: plan() builds a protocol's steps from its own record
-//   lib/playbooks.ts    the words of each category's farm plan, which plan() fills in
-//   lib/model.ts        this file: reads the snapshot, decides who is ranked and who is set aside, runs the
-//                       two files above, and checks the result against the gate's rules
-//
-// The page loads the same model.js and farm.js, so each number and step on screen is computed by the code
-// that wrote board.json.
-//
-// The model, in one line (model.js documents every term):
-//
-//   implied = M x (TVL / $100M)^B  x  category  x  growth  x  age  x  chains
-//
-// M, B and the category factors are fitted to protocols in this snapshot whose token already trades. Only
-// snapshot fields go in, no protocol is named, and the same function prices every row.
-//
-// Who is ranked (sortOut):
-//   live     any token on record (a market cap, a CoinGecko id or a symbol): never ranked, shown apart
-//   product  a bridge, a wrapper, an exchange, a liquid-staking or versioned product: no launch of its own
-//   family   records no token, but a protocol of the same name family does ("Foo Swap" beside a live "Foo
-//            Lend" whose token is FOO): set aside, because that token has in effect launched
-//   ranked   everything else, plus every watchlist slug whatever the rules above say
+// Shared code guarantees zero drift between board.json and the browser:
+//   dashboard/a-model.js  Huber value model (radar-5): calibrate(), score(), bootstrapRanks()
+//   dashboard/b-farm.js   Break-even pro-rata farm planner: plan(), stepText()
+//   lib/playbooks.ts      Category-level farm templates filled in by b-farm.js
+//   lib/model.ts          This file: parses the snapshot, filters eligible protocols, runs a-model.js
+//                         and b-farm.js, audits CV metrics, and validates every gate rule.
 
-import '../dashboard/model.js';
-import '../dashboard/farm.js';
+import '../dashboard/a-model.js';
+import '../dashboard/b-farm.js';
 import { PLAYBOOKS, type Playbook } from './playbooks.ts';
 
-/** The snapshot's protocol entry: exactly the ten fields the sealed input carries. */
 export interface SnapshotProtocol {
   slug: string;
   name: string;
@@ -43,7 +24,6 @@ export interface SnapshotProtocol {
   symbol: string | null;
 }
 
-/** The whole snapshot document. */
 export interface Snapshot {
   as_of: string;
   source: string;
@@ -52,32 +32,71 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-/** What calibrate() fits from the snapshot. */
+export interface Comparable {
+  slug: string;
+  category: string | null;
+  chains: string[];
+  tvl_usd: number;
+  change_7d: number | null;
+  age_days: number | null;
+  mcap_usd: number;
+}
+
+export interface CvMetrics {
+  med_abs: number;
+  miss_x: number;
+  mae: number;
+  rmse: number;
+  r2: number;
+  spearman: number;
+}
+
 export interface Calibration {
   comparables: number;
   at_100m_usd: number;
   exponent: number;
-  categories: Record<string, { n: number; raw: number; factor: number }>;
+  huber: { beta: number[]; sec: Record<string, number>; cat: Record<string, number> };
+  stats: { med_growth: number; med_age: number; min_age: number; board_med_growth: number; board_med_age: number };
+  sectors: Record<string, { n: number; factor: number }>;
+  categories: Record<string, { n: number; sector: string; factor: number }>;
   band_low: number;
   band_high: number;
-  median_growth: number;
-  median_age: number;
+  band_p10: number;
+  band_p90: number;
+  peer_median_usd: number;
+  platt: { a: number; b: number; mu: number; sd: number };
+  cv: {
+    const_loo: CvMetrics;
+    flat_loo: CvMetrics;
+    huber_loo: CvMetrics;
+    const_5x5: CvMetrics;
+    huber_5x5: CvMetrics;
+    cov50: number;
+    cov80: number;
+    brier: number;
+    brier_base: number;
+    ece: number;
+    auc: number;
+    auc_ci: [number, number];
+  };
 }
 
-/** One row's value and the factors that made it. */
 export interface Score {
   curve_usd: number;
+  sector: string;
   category: number;
   growth: number;
   age: number;
   chains: number;
+  peer_odds: number;
   implied: number;
   low: number;
   high: number;
+  p10: number;
+  p90: number;
   per_1k: number;
 }
 
-/** A farm step: the action, what it costs, and how long it takes. */
 export interface FarmStep {
   title: string;
   text: string;
@@ -90,20 +109,19 @@ export interface FarmStep {
 export interface FarmPlan {
   chain: string;
   capital: number;
+  limit: number;
+  break_even: number | null;
+  pays: boolean;
   fees: number;
+  net: number;
   minutes: number;
   hold_days: number;
+  why: string;
   steps: FarmStep[];
 }
 
-/**
- * Why a row is on the board: on the watchlist, below its floor, or above the floor but left off it. isProduct
- * applies every part of the watchlist's rule the snapshot's fields can show, so what keeps an off-list row off
- * is the one part they cannot: DefiLlama records a parent protocol for it. The page marks those rows.
- */
 export type Listing = 'watchlist' | 'early' | 'off-list';
 
-/** A pre-token protocol as the model, the planner and the page read it. */
 export interface Candidate {
   slug: string;
   name: string;
@@ -114,29 +132,49 @@ export interface Candidate {
   listed_at: string | null;
   age_days: number | null;
   listing: Listing;
-  /** The token a protocol of the same name family records, or null. */
   family: string | null;
 }
 
-/** One row of board.json. */
 export interface BoardRow extends Candidate {
   rank: number;
+  rank_low: number;
+  rank_high: number;
   token_status: 'no token on record';
   implied_value_usd: number;
   implied_low_usd: number;
   implied_high_usd: number;
-  model: { curve_usd: number; category: number; growth: number; age: number; chains: number };
-  farm: { chain: string; capital_usd: number; fees_usd: number; hands_on_minutes: number; hold_days: number };
+  implied_p10_usd: number;
+  implied_p90_usd: number;
+  peer_odds: number;
+  model: {
+    curve_usd: number;
+    sector: string;
+    category: number;
+    growth: number;
+    age: number;
+    chains: number;
+  };
+  farm: {
+    chain: string;
+    capital_usd: number;
+    limit_usd: number;
+    break_even_usd: number | null;
+    pays: boolean;
+    fees_usd: number;
+    net_usd: number;
+    hands_on_minutes: number;
+    hold_days: number;
+  };
   farm_steps: string[];
 }
 
-/** The page's row: it recomputes the factors and the plan itself, and checks the value against this one. */
 export interface RadarRow extends Candidate {
   rank: number;
+  rank_low: number;
+  rank_high: number;
   implied_value_usd: number;
 }
 
-/** A protocol whose token is already on record: the market prices it, so the model does not. */
 export interface LiveRow {
   slug: string;
   name: string;
@@ -146,18 +184,25 @@ export interface LiveRow {
   tvl_usd: number;
   change_7d: number | null;
   mcap_usd: number | null;
-  /** Whether the model is fitted to it. */
   comparable: boolean;
 }
 
-/** Everything the dashboard renders. */
 export interface RadarData {
   as_of: string;
   source: string;
   floor_usd: number;
   calibration: Calibration;
-  backtest: { curve_miss: number; flat_miss: number };
-  counts: { protocols: number; live: number; product: number; family: number; ranked: number; watchlist: number; watchlist_covered: number; early: number; off_list: number };
+  counts: {
+    protocols: number;
+    live: number;
+    product: number;
+    family: number;
+    ranked: number;
+    watchlist: number;
+    watchlist_covered: number;
+    early: number;
+    off_list: number;
+  };
   playbooks: Playbook[];
   rows: RadarRow[];
   live: LiveRow[];
@@ -165,15 +210,122 @@ export interface RadarData {
 
 interface Shared {
   RadarModel: {
-    calibrate(live: { category: string | null; tvl_usd: number; mcap_usd: number }[], pre: Candidate[]): Calibration;
-    backtest(live: { category: string | null; tvl_usd: number; mcap_usd: number }[]): { curve_miss: number; flat_miss: number };
+    K: { boot_seed: number };
+    calibrate(live: Comparable[], pre: Candidate[]): Calibration;
     score(p: Candidate, cal: Calibration): Score;
+    bootstrapRanks(live: Comparable[], pre: Candidate[]): Record<string, { rank_low: number; rank_high: number }>;
+    fitRaw(live: Comparable[]): unknown;
+    predRaw(m: unknown, p: Comparable): number;
+    fitPlatt(scores: number[], labels: number[]): { a: number; b: number; mu: number; sd: number };
+    evalPlatt(pl: { a: number; b: number; mu: number; sd: number }, s: number): number;
+    quantile(list: number[], q: number): number;
+    rng32(seed: number): () => number;
+    mean(list: number[]): number;
+    round(n: number, p: number): number;
   };
-  RadarFarm: { plan(p: Candidate, playbooks: Playbook[]): FarmPlan; stepText(s: FarmStep): string };
+  RadarFarm: { plan(p: Candidate, playbooks: Playbook[], sc?: Score): FarmPlan; stepText(s: FarmStep): string };
 }
 const { RadarModel, RadarFarm } = globalThis as unknown as Shared;
 
-/** Why the snapshot is not one this model can score. */
+function cvMetrics(pred: number[], act: number[]): CvMetrics {
+  const { mean, quantile, round } = RadarModel;
+  const rnk = (arr: number[]) => {
+    const idx = arr.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v), out = new Array<number>(arr.length);
+    for (let i = 0; i < idx.length; ) {
+      let j = i;
+      while (j + 1 < idx.length && idx[j + 1]!.v === idx[i]!.v) j++;
+      for (let k = i; k <= j; k++) out[idx[k]!.i] = (i + j) / 2 + 1;
+      i = j + 1;
+    }
+    return out;
+  };
+  const rx = rnk(pred), ry = rnk(act), mx = mean(rx), my = mean(ry);
+  let num = 0, dx = 0, dy = 0;
+  for (let i = 0; i < rx.length; i++) { const a = rx[i]! - mx, b = ry[i]! - my; num += a * b; dx += a * a; dy += b * b; }
+  const errs = pred.map((p, i) => p - act[i]!), abs = errs.map(Math.abs), ma = mean(act), med = quantile(abs, 0.5);
+  const sst = act.reduce((s, v) => s + (v - ma) ** 2, 0), sse = errs.reduce((s, e) => s + e * e, 0);
+  return {
+    med_abs: round(med, 3), miss_x: round(Math.exp(med), 2), mae: round(mean(abs), 3),
+    rmse: round(Math.sqrt(mean(errs.map((e) => e * e))), 3), r2: round(sst ? 1 - sse / sst : 0, 3),
+    spearman: round(dx && dy ? num / Math.sqrt(dx * dy) : 0, 3),
+  };
+}
+
+function rocAuc(scores: number[], labels: number[]): number {
+  let conc = 0, np = 0;
+  for (let u = 0; u < labels.length; u++) {
+    if (labels[u] !== 1) continue;
+    for (let v = 0; v < labels.length; v++) {
+      if (labels[v] !== 0) continue;
+      np++;
+      conc += scores[u]! > scores[v]! ? 1 : scores[u] === scores[v] ? 0.5 : 0;
+    }
+  }
+  return np ? conc / np : 0.5;
+}
+
+/** Repeated 5x5 k-fold CV audit (coefficients, LOO bands and Platt parameters refitted inside each fold). */
+function audit5x5(live: Comparable[], oofPred: number[], yAll: number[]) {
+  const { K, fitRaw, predRaw, fitPlatt, evalPlatt, quantile, rng32, mean, round } = RadarModel;
+  const zero = { med_abs: 0, miss_x: 1, mae: 0, rmse: 0, r2: 0, spearman: 0 };
+  if (live.length < 10) {
+    return { const_5x5: zero, huber_5x5: zero, cov50: 0.5, cov80: 0.8, brier: 0.25, brier_base: 0.25, ece: 0, auc: 0.5, auc_ci: [0.5, 0.5] as [number, number] };
+  }
+  const kAct: number[] = [], kPred: number[] = [], kConst: number[] = [], oddsAll: number[] = [], lblAll: number[] = [];
+  let cov50 = 0, cov80 = 0, brier = 0, brierBase = 0;
+  for (let rep = 0; rep < 5; rep++) {
+    const r = rng32(K.boot_seed + rep * 997), idx = live.map((_, j) => j);
+    for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [idx[i], idx[j]] = [idx[j]!, idx[i]!]; }
+    const folds: number[][] = Array.from({ length: 5 }, () => []);
+    idx.forEach((v, pos) => folds[pos % 5]!.push(v));
+    for (let f = 0; f < 5; f++) {
+      const teSet = new Set(folds[f]);
+      const trF = live.filter((_, j) => !teSet.has(j)), teF = folds[f]!.map((j) => live[j]!);
+      const inS: number[] = [], inR: number[] = [];
+      trF.forEach((p, a) => {
+        const sp = predRaw(fitRaw(trF.filter((_, j) => j !== a)), p);
+        inS.push(sp); inR.push(Math.log(p.mcap_usd) - sp);
+      });
+      const q25 = quantile(inR, 0.25), q75 = quantile(inR, 0.75), q10 = quantile(inR, 0.10), q90 = quantile(inR, 0.90);
+      const medLog = quantile(trF.map((p) => Math.log(p.mcap_usd)), 0.5);
+      const medM = quantile(trF.map((p) => p.mcap_usd), 0.5), tLbl = trF.map((p) => (p.mcap_usd >= medM ? 1 : 0));
+      const plF = fitPlatt(inS, tLbl), base = mean(tLbl), mF = fitRaw(trF);
+      teF.forEach((p) => {
+        const pr = predRaw(mF, p), yl = Math.log(p.mcap_usd), lbl = p.mcap_usd >= medM ? 1 : 0;
+        const prob = evalPlatt(plF, pr);
+        kAct.push(yl); kPred.push(pr); kConst.push(medLog); oddsAll.push(prob); lblAll.push(lbl);
+        if (yl >= pr + q25 && yl <= pr + q75) cov50++;
+        if (yl >= pr + q10 && yl <= pr + q90) cov80++;
+        brier += (prob - lbl) ** 2; brierBase += (base - lbl) ** 2;
+      });
+    }
+  }
+  const paired = oddsAll.map((p, i) => ({ p, y: lblAll[i]! })).sort((a, b) => a.p - b.p);
+  let ece = 0;
+  for (let b = 0; b < 5; b++) {
+    const sl = paired.slice(Math.floor((b * paired.length) / 5), Math.floor(((b + 1) * paired.length) / 5));
+    if (sl.length) ece += (sl.length / paired.length) * Math.abs(mean(sl.map((o) => o.p)) - mean(sl.map((o) => o.y)));
+  }
+  // Seeded bootstrap 90% CI on LOO AUC.
+  const medY = quantile(yAll, 0.5), yBin = yAll.map((v) => (v >= medY ? 1 : 0)), rb = rng32(K.boot_seed + 31), bootAuc: number[] = [];
+  for (let t = 0; t < 1000; t++) {
+    const sc: number[] = [], lb: number[] = [];
+    for (let i = 0; i < yAll.length; i++) { const k = Math.floor(rb() * yAll.length); sc.push(oofPred[k]!); lb.push(yBin[k]!); }
+    bootAuc.push(rocAuc(sc, lb));
+  }
+  return {
+    const_5x5: cvMetrics(kConst, kAct),
+    huber_5x5: cvMetrics(kPred, kAct),
+    cov50: round(kPred.length ? cov50 / kPred.length : 0.5, 3),
+    cov80: round(kPred.length ? cov80 / kPred.length : 0.8, 3),
+    brier: round(oddsAll.length ? brier / oddsAll.length : 0.25, 4),
+    brier_base: round(oddsAll.length ? brierBase / oddsAll.length : 0.25, 4),
+    ece: round(ece, 4),
+    auc: round(rocAuc(oddsAll, lblAll), 3),
+    auc_ci: [round(quantile(bootAuc, 0.05), 2), round(quantile(bootAuc, 0.95), 2)] as [number, number],
+  };
+}
+
 export class SnapshotError extends Error {
   constructor(message: string) {
     super(message);
@@ -183,7 +335,6 @@ export class SnapshotError extends Error {
 
 const DAY_MS = 86_400_000;
 
-/** A whole day count from `from` to `to`, clamped at zero; null when either date is absent or bad. */
 export function ageDays(asOf: string, listedAt: string | null): number | null {
   if (listedAt === null) return null;
   const a = Date.parse(`${asOf}T00:00:00Z`);
@@ -192,34 +343,22 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
-/** Categories whose entries are products of another asset: the watchlist rule's own six, and two more of the same kind. */
 const PRODUCT_CATEGORIES = new Set(['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX', 'Cross Chain Bridge', 'Stablecoin Wrapper']);
-/** A name ending in a release ("Foo V2") is one version of another protocol. */
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 const PRODUCT_WORD = /\b(wrapped|staked|staking|restaked|restaking)\b/i;
-/** The exchanges the watchlist rule names: their listed products wait on no launch. */
 const EXCHANGE = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)\b/i;
-
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
 
-/** Whether a protocol records no token at all. */
 export function isPreToken(p: SnapshotProtocol): boolean {
   return p.mcap_usd === null && p.gecko_id === null && p.symbol === null;
 }
 
-/** Whether a protocol is a wrapped, staked, bridged or versioned product of something else. */
 export function isProduct(p: SnapshotProtocol): boolean {
   return PRODUCT_CATEGORIES.has(p.category ?? '') || VERSIONED.test(p.name) || PRODUCT_WORD.test(p.name) || EXCHANGE.test(p.name);
 }
 
 const wordsOf = (name: string): string[] => name.toLowerCase().split(/[\s.-]+/).filter((w) => w !== '');
 
-/**
- * The live token a protocol's name family already has, or null. Sharing a first word is not enough ("Open",
- * "Super" and "Liquid" open many unrelated names): the word must be a coined one (a capital inside it, as in
- * "FooX"), or the two must share their first two words, or the token must carry the word in its ticker or id.
- */
 export function familyToken(p: SnapshotProtocol, live: SnapshotProtocol[]): string | null {
   const [first = '', second] = wordsOf(p.name);
   if (first.length < 3) return null;
@@ -234,7 +373,6 @@ export function familyToken(p: SnapshotProtocol, live: SnapshotProtocol[]): stri
   return null;
 }
 
-/** The snapshot sorted into the ranked candidates and the counts of what was set aside. */
 export function sortOut(snapshot: Snapshot): { candidates: Candidate[]; live: SnapshotProtocol[]; product: number; family: number } {
   const watchlist = new Set(snapshot.watchlist);
   const live = snapshot.protocols.filter((p) => !isPreToken(p) && !watchlist.has(p.slug));
@@ -246,25 +384,13 @@ export function sortOut(snapshot: Snapshot): { candidates: Candidate[]; live: Sn
     const token = familyToken(p, live);
     if (!watched) {
       if (!isPreToken(p)) continue;
-      if (isProduct(p)) {
-        product++;
-        continue;
-      }
-      if (token !== null) {
-        family++;
-        continue;
-      }
+      if (isProduct(p)) { product++; continue; }
+      if (token !== null) { family++; continue; }
     }
     if (p.tvl_usd <= 0) continue;
     candidates.push({
-      slug: p.slug,
-      name: p.name,
-      category: p.category,
-      chains: p.chains,
-      tvl_usd: p.tvl_usd,
-      change_7d: p.change_7d,
-      listed_at: p.listed_at,
-      age_days: ageDays(snapshot.as_of, p.listed_at),
+      slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd,
+      change_7d: p.change_7d, listed_at: p.listed_at, age_days: ageDays(snapshot.as_of, p.listed_at),
       listing: watched ? 'watchlist' : p.tvl_usd < snapshot.floor_usd ? 'early' : 'off-list',
       family: token,
     });
@@ -272,28 +398,62 @@ export function sortOut(snapshot: Snapshot): { candidates: Candidate[]; live: Sn
   return { candidates, live, product, family };
 }
 
-/** The ranked board and everything the dashboard renders, from the snapshot alone. */
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
   const { candidates, live, product, family } = sortOut(snapshot);
-  // The model learns from live tokens of the same kind it prices: a market cap on record, not a product.
   const isComparable = (p: SnapshotProtocol): boolean => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0 && !isProduct(p);
-  const comparables = live.filter(isComparable).map((p) => ({ category: p.category, tvl_usd: p.tvl_usd, mcap_usd: p.mcap_usd! }));
-  const calibration = RadarModel.calibrate(comparables, candidates);
+  const comparables: Comparable[] = live.filter(isComparable).map((p) => ({
+    slug: p.slug, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd,
+    change_7d: p.change_7d, age_days: ageDays(snapshot.as_of, p.listed_at), mcap_usd: p.mcap_usd!,
+  }));
+  const rawCal = RadarModel.calibrate(comparables, candidates) as Calibration & { _oof?: Record<string, number[]> };
+  const oof = rawCal._oof!;
+  delete rawCal._oof;
+  rawCal.cv = {
+    const_loo: cvMetrics(oof.oofConst!, oof.yAll!),
+    flat_loo: cvMetrics(oof.oofFlat!, oof.yAll!),
+    huber_loo: cvMetrics(oof.oofPred!, oof.yAll!),
+    ...audit5x5(comparables, oof.oofPred!, oof.yAll!),
+  };
+  const calibration: Calibration = rawCal;
+  const boot = RadarModel.bootstrapRanks(comparables, candidates);
 
   const board: BoardRow[] = candidates
     .map((p) => ({ p, s: RadarModel.score(p, calibration) }))
     .sort((a, b) => b.s.implied - a.s.implied || byCodeUnit(a.p.slug, b.p.slug))
     .map(({ p, s }, i) => {
-      const farm = RadarFarm.plan(p, PLAYBOOKS);
+      const farm = RadarFarm.plan(p, PLAYBOOKS, s);
+      const b = boot[p.slug] ?? { rank_low: i + 1, rank_high: i + 1 };
       return {
         rank: i + 1,
+        rank_low: b.rank_low,
+        rank_high: b.rank_high,
         ...p,
         token_status: 'no token on record',
         implied_value_usd: s.implied,
         implied_low_usd: s.low,
         implied_high_usd: s.high,
-        model: { curve_usd: Math.round(s.curve_usd), category: s.category, growth: round4(s.growth), age: round4(s.age), chains: round4(s.chains) },
-        farm: { chain: farm.chain, capital_usd: farm.capital, fees_usd: farm.fees, hands_on_minutes: farm.minutes, hold_days: farm.hold_days },
+        implied_p10_usd: s.p10,
+        implied_p90_usd: s.p90,
+        peer_odds: s.peer_odds,
+        model: {
+          curve_usd: Math.round(s.curve_usd),
+          sector: s.sector,
+          category: s.category,
+          growth: s.growth,
+          age: s.age,
+          chains: s.chains,
+        },
+        farm: {
+          chain: farm.chain,
+          capital_usd: farm.capital,
+          limit_usd: farm.limit,
+          break_even_usd: farm.break_even,
+          pays: farm.pays,
+          fees_usd: farm.fees,
+          net_usd: farm.net,
+          hands_on_minutes: farm.minutes,
+          hold_days: farm.hold_days,
+        },
         farm_steps: farm.steps.map(RadarFarm.stepText),
       };
     });
@@ -304,40 +464,31 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     source: snapshot.source,
     floor_usd: snapshot.floor_usd,
     calibration,
-    backtest: RadarModel.backtest(comparables),
     counts: {
-      protocols: snapshot.protocols.length,
-      live: live.length,
-      product,
-      family,
-      ranked: board.length,
-      watchlist: snapshot.watchlist.length,
-      watchlist_covered: on('watchlist'),
-      early: on('early'),
-      off_list: on('off-list'),
+      protocols: snapshot.protocols.length, live: live.length, product, family, ranked: board.length,
+      watchlist: snapshot.watchlist.length, watchlist_covered: on('watchlist'), early: on('early'), off_list: on('off-list'),
     },
     playbooks: PLAYBOOKS,
     rows: board.map((r) => ({
-      rank: r.rank, slug: r.slug, name: r.name, category: r.category, chains: r.chains, tvl_usd: r.tvl_usd, change_7d: r.change_7d,
-      listed_at: r.listed_at, age_days: r.age_days, listing: r.listing, family: r.family, implied_value_usd: r.implied_value_usd,
+      rank: r.rank, rank_low: r.rank_low, rank_high: r.rank_high, slug: r.slug, name: r.name,
+      category: r.category, chains: r.chains, tvl_usd: r.tvl_usd, change_7d: r.change_7d,
+      listed_at: r.listed_at, age_days: r.age_days, listing: r.listing, family: r.family,
+      implied_value_usd: r.implied_value_usd,
     })),
     live: live
-      // The snapshot writes some missing market caps as 0 or -1: those are not prices.
       .map((p) => ({ ...p, mcap_usd: p.mcap_usd !== null && p.mcap_usd > 0 ? p.mcap_usd : null }))
       .sort((a, b) => (b.mcap_usd ?? -1) - (a.mcap_usd ?? -1) || b.tvl_usd - a.tvl_usd || byCodeUnit(a.slug, b.slug))
-      .map((p) => ({ slug: p.slug, name: p.name, symbol: p.symbol, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd, change_7d: p.change_7d, mcap_usd: p.mcap_usd, comparable: isComparable(p) })),
+      .map((p) => ({
+        slug: p.slug, name: p.name, symbol: p.symbol, category: p.category, chains: p.chains,
+        tvl_usd: p.tvl_usd, change_7d: p.change_7d, mcap_usd: p.mcap_usd, comparable: isComparable(p),
+      })),
   };
   return { board, radar };
 }
 
-/** The snapshot out of a file's text, refused unless it is the shape the model scores. */
 export function parseSnapshot(text: string): Snapshot {
   let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    throw new SnapshotError('snapshot.json is not JSON');
-  }
+  try { raw = JSON.parse(text); } catch { throw new SnapshotError('snapshot.json is not JSON'); }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new SnapshotError('snapshot.json is not a JSON object');
   const o = raw as Record<string, unknown>;
   if (typeof o.as_of !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(o.as_of)) throw new SnapshotError('snapshot.json has no as_of date');
@@ -352,9 +503,7 @@ export function parseSnapshot(text: string): Snapshot {
       throw new SnapshotError(`snapshot.json's protocol ${i} lacks a slug, a name or a TVL`);
     }
     return {
-      slug: p.slug,
-      name: p.name,
-      category: typeof p.category === 'string' ? p.category : null,
+      slug: p.slug, name: p.name, category: typeof p.category === 'string' ? p.category : null,
       chains: Array.isArray(p.chains) ? p.chains.filter((c): c is string => typeof c === 'string') : [],
       tvl_usd: p.tvl_usd,
       change_7d: typeof p.change_7d === 'number' && Number.isFinite(p.change_7d) ? p.change_7d : null,
@@ -364,16 +513,9 @@ export function parseSnapshot(text: string): Snapshot {
       symbol: typeof p.symbol === 'string' ? p.symbol : null,
     };
   });
-  return {
-    as_of: o.as_of,
-    source: o.source,
-    floor_usd: o.floor_usd,
-    protocols,
-    watchlist: o.watchlist as string[],
-  };
+  return { as_of: o.as_of, source: o.source, floor_usd: o.floor_usd, protocols, watchlist: o.watchlist as string[] };
 }
 
-/** Why a board is not one the gate will take, or null: coverage, ranks, order, one shared implied value, and farm steps. */
 export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null {
   const slugs = new Set(board.map((r) => r.slug));
   if (board.length < 100 || board.length > 4000) return `the board has ${board.length} rows`;
@@ -383,18 +525,19 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
   for (let i = 0; i < ranks.length; i++) if (ranks[i] !== i + 1) return `rank ${i + 1} is ${ranks[i]}`;
   for (let i = 1; i < board.length; i++) if (board[i]!.implied_value_usd > board[i - 1]!.implied_value_usd) return `row ${i + 1} outranks row ${i} on implied value`;
   if (board.length >= 2 && board[0]!.implied_value_usd === board[board.length - 1]!.implied_value_usd) {
-    return `all ${board.length} rows share the same implied value $${board[0]!.implied_value_usd}: a board that ranks nothing by value is not a ranking`;
+    return `all ${board.length} rows share the same implied value $${board[0]!.implied_value_usd}`;
   }
   for (const r of board) {
     const steps = r.farm_steps.map((s) => s.trim());
     if (steps.length < 3 || steps.length > 12) return `${r.slug} has ${steps.length} farm steps`;
     for (const s of steps) if (s.length < 20 || s.length > 600) return `${r.slug} has a farm step of ${s.length} characters`;
-    if (!Number.isSafeInteger(r.implied_value_usd) || r.implied_value_usd <= 0) return `${r.slug} has implied value ${r.implied_value_usd}`;
+    if (!Number.isSafeInteger(r.implied_value_usd) || r.implied_value_usd <= 0 || r.implied_value_usd > 1e14) return `${r.slug} has implied value ${r.implied_value_usd}`;
+    if (!Number.isFinite(r.peer_odds) || r.peer_odds < 0 || r.peer_odds > 1) return `${r.slug} has bad peer_odds ${r.peer_odds}`;
+    if (r.farm.pays && r.farm.net_usd < 0) return `${r.slug} is labelled as paying with negative net ${r.farm.net_usd}`;
   }
   return null;
 }
 
-/** A compact data.js: the dashboard's whole dataset as one script, no fetch and no network. */
 export function dataScript(radar: RadarData): string {
   return `window.RADAR=${JSON.stringify(radar)};\n`;
 }
