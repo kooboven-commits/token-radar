@@ -6,7 +6,8 @@
 //   Evaluate real step fees at $100, $150, ... up to limit:
 //   - If at least one size clears fees (rate * size >= fees), pick the first paying size >= 2x break-even
 //     (else the largest paying size under limit). By construction, no paying plan loses on the 10% scenario.
-//   - Otherwise mark "Does not pay at this size", report real break-even (up to $20k), and emit a $100 trial plan.
+//   - Otherwise report exact break-even capital (up to $50k, or note when proportional fees exceed the 10%
+//     pro-rata rate) and emit a $100 starter probe plan with honest negative net on the $100 probe.
 //
 // Example category playbook fed from data.js (lib/playbooks.ts; 23 category rules, never protocol names):
 //   { on: 'rwa', asset: 'USDC', fee: 0.002, min: [30, 15, 10, 5],
@@ -18,7 +19,7 @@
 
   const DROP_SHARE = 0.10, MAX_LIMIT = 1000, MIN_CAP = 100, STEP = 50;
   const SIZES = Array.from({ length: 19 }, (_, i) => MIN_CAP + i * STEP); // $100..$1,000
-  const BE_GRID = [...Array.from({ length: 39 }, (_, i) => MIN_CAP + i * STEP), ...Array.from({ length: 36 }, (_, i) => 2500 + i * 500)]; // $100..$20,000
+  const BE_GRID = [...Array.from({ length: 39 }, (_, i) => MIN_CAP + i * STEP), ...Array.from({ length: 36 }, (_, i) => 2500 + i * 500), 25000, 30000, 35000, 40000, 45000, 50000]; // $100..$50,000
   const EVM = 'EVM', OTHER = ['gas coin', 0.2, 'chain-native'];
   const CHAINS = {
     Ethereum: ['ETH', 1.5, EVM], Binance: ['BNB', 0.2, EVM], BSquared: ['BTC', 0.2, EVM], Mezo: ['BTC', 0.2, EVM], RSK: ['RBTC', 0.2, EVM],
@@ -54,7 +55,7 @@
       steps.push({ title, text, fee: f, minutes, cost: cost || spend(f), time: time || `${minutes} minutes` });
     };
 
-    add('Check', fill(book.check) + (p.family ? ` Same-family protocol records ${p.family}: confirm whether rewards pay in that instead.` : ''), 0, book.min[0]);
+    add('Check', fill(book.check) + (p.flag ? ` Caveat (${p.flag}): confirm a separate protocol token is planned before depositing.` : p.family ? ` Same-family protocol records ${p.family}: confirm whether rewards pay in that instead.` : ''), 0, book.min[0]);
     const txs = 6 + times * 2 + (young ? 2 : 0), buffer = Math.max(2, Math.ceil(txs * tx * 1.3));
     const fundFee = (second ? 4 : 2) + tx;
     add('Fund',
@@ -105,14 +106,19 @@
     const cap = pays ? (paying.find((c) => c >= 2 * paying[0]) || paying[paying.length - 1]) : MIN_CAP;
     const breakEven = pays ? paying[0] : (BE_GRID.find((c) => rate * c >= feesOf(c)) || null);
 
+    const fmt = (n) => `$${n.toLocaleString('en-US')}`;
     const note = pays
-      ? `Breaks even at $${breakEven} under the 10% scenario; sized to $${cap} (cap $${limit}${young ? ', halved <180d' : ''}).`
-      : `Does not pay under the $${limit} cap (${breakEven ? `breaks even at $${breakEven}` : 'fees exceed 10% scenario yield'}); kept to a $${cap} trial.`;
+      ? `Breaks even at ${fmt(breakEven)} under the 10% scenario; sized to ${fmt(cap)} (cap ${fmt(limit)}${young ? ', halved <180d' : ''}).`
+      : breakEven
+        ? `Break-even is ${fmt(breakEven)} under the 10% scenario (above the ${fmt(limit)} retail cap); steps use a ${fmt(cap)} starter probe.`
+        : `Proportional fees exceed the 10% pro-rata rate; steps use a ${fmt(cap)} starter probe for activity testing.`;
     const built = buildAt(p, book, cap, info, note);
     const netUsd = Math.round((rate * cap - built.fees) * 100) / 100;
     const why = pays
-      ? `At ${(rate * 100).toFixed(2)}% scenario yield (10% of implied value / TVL), fees clear at $${breakEven}; sized to $${cap}${cap === limit ? ' (at cap)' : ' (2× break-even target)'} under the $${limit} limit${young ? ' (halved because listed <180d)' : ''}.`
-      : `At ${(rate * 100).toFixed(2)}% scenario yield, ${breakEven ? `break-even is $${breakEven} — above the $${limit} cap` : 'real-plan fees never clear under $20,000'}${young ? ' (halved <180d)' : ''}. Shown as a $${MIN_CAP} trial only.`;
+      ? `At ${(rate * 100).toFixed(2)}% pro-rata yield (10% of implied value / TVL), fees clear at ${fmt(breakEven)}; sized to ${fmt(cap)}${cap === limit ? ' (at retail cap)' : ' (2× break-even target)'} under the ${fmt(limit)} limit${young ? ' (halved because listed <180d)' : ''}.`
+      : breakEven
+        ? `At ${(rate * 100).toFixed(2)}% pro-rata yield (10% of implied value / TVL), clearing fees takes ${fmt(breakEven)} — above the ${fmt(limit)} retail cap${young ? ' (halved <180d)' : ''}. Steps below use a ${fmt(MIN_CAP)} starter probe (est. −$${Math.abs(netUsd).toFixed(2)} net); scale to ≥${fmt(breakEven)} only if comfortable risking more capital.`
+        : `At ${(rate * 100).toFixed(2)}% pro-rata yield, proportional plan fees exceed the 10% pro-rata rate at any deposit size. Steps below use a ${fmt(MIN_CAP)} starter probe (est. −$${Math.abs(netUsd).toFixed(2)} net) — only worthwhile if rewards weight activity or points beyond pro-rata TVL.`;
 
     return {
       chain: where, capital: cap, limit, break_even: breakEven, pays,
