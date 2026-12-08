@@ -133,6 +133,9 @@ export interface Candidate {
   age_days: number | null;
   listing: Listing;
   family: string | null;
+  eligible: boolean;
+  flag: string | null;
+  flag_reason: string | null;
 }
 
 export interface BoardRow extends Candidate {
@@ -197,6 +200,10 @@ export interface RadarData {
     live: number;
     product: number;
     family: number;
+    pegged: number;
+    chain_native: number;
+    flagged_watchlist: number;
+    clean: number;
     ranked: number;
     watchlist: number;
     watchlist_covered: number;
@@ -343,10 +350,15 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
-const PRODUCT_CATEGORIES = new Set(['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX', 'Cross Chain Bridge', 'Stablecoin Wrapper']);
+const PRODUCT_CATEGORIES = new Set([
+  'Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC',
+  'CEX', 'Cross Chain Bridge', 'Stablecoin Wrapper', 'Anchor BTC', 'Decentralized BTC',
+]);
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
 const PRODUCT_WORD = /\b(wrapped|staked|staking|restaked|restaking)\b/i;
 const EXCHANGE = /^(Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)\b/i;
+// General pegged-asset / stablecoin / wrapped-asset ticker pattern (never protocol names).
+const PEGGED_ASSET = /\b(?:[a-z]{1,4}USD[A-Z0-9]?|USD[A-Z0-9]{1,3}|[A-Z]{1,3}USD|[a-z]{1,4}(?:BTC|ETH|EUR)|[A-Z]{1,3}(?:BTC|ETH))\b/;
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 export function isPreToken(p: SnapshotProtocol): boolean {
@@ -358,6 +370,21 @@ export function isProduct(p: SnapshotProtocol): boolean {
 }
 
 const wordsOf = (name: string): string[] => name.toLowerCase().split(/[\s.-]+/).filter((w) => w !== '');
+
+export function peggedAssetTicker(p: SnapshotProtocol): string | null {
+  const m = p.name.match(PEGGED_ASSET);
+  return m ? m[0]! : null;
+}
+
+/** True when a protocol's leading name word matches one of its own deployed chains (e.g. L1 subnet / native module). */
+export function chainNativeOf(p: SnapshotProtocol): string | null {
+  const first = wordsOf(p.name)[0] ?? '';
+  if (first.length < 3) return null;
+  return p.chains.find((c) => {
+    const head = wordsOf(c)[0] ?? '';
+    return head.length >= 3 && head === first;
+  }) ?? null;
+}
 
 export function familyToken(p: SnapshotProtocol, live: SnapshotProtocol[]): string | null {
   const [first = '', second] = wordsOf(p.name);
@@ -373,33 +400,61 @@ export function familyToken(p: SnapshotProtocol, live: SnapshotProtocol[]): stri
   return null;
 }
 
-export function sortOut(snapshot: Snapshot): { candidates: Candidate[]; live: SnapshotProtocol[]; product: number; family: number } {
+export function sortOut(snapshot: Snapshot): {
+  candidates: Candidate[]; live: SnapshotProtocol[];
+  product: number; family: number; pegged: number; chain_native: number;
+} {
   const watchlist = new Set(snapshot.watchlist);
   const live = snapshot.protocols.filter((p) => !isPreToken(p) && !watchlist.has(p.slug));
   const candidates: Candidate[] = [];
   let product = 0;
   let family = 0;
+  let pegged = 0;
+  let chain_native = 0;
   for (const p of snapshot.protocols) {
     const watched = watchlist.has(p.slug);
-    const token = familyToken(p, live);
-    if (!watched) {
-      if (!isPreToken(p)) continue;
-      if (isProduct(p)) { product++; continue; }
-      if (token !== null) { family++; continue; }
-    }
+    if (!watched && !isPreToken(p)) continue;
     if (p.tvl_usd <= 0) continue;
+    const prod = isProduct(p);
+    const token = familyToken(p, live);
+    const peg = peggedAssetTicker(p);
+    const nativeChain = chainNativeOf(p);
+    if (!watched) {
+      if (prod) { product++; continue; }
+      if (token !== null) { family++; continue; }
+      if (peg !== null) { pegged++; continue; }
+      if (nativeChain !== null) { chain_native++; continue; }
+    }
+    let flag: string | null = null;
+    let flag_reason: string | null = null;
+    if (token !== null) {
+      flag = `${token} trades`;
+      flag_reason = `Same-family live protocol already records ${token}; kept only for 40/40 watchlist coverage.`;
+    } else if (peg !== null) {
+      flag = 'Pegged asset';
+      flag_reason = `Protocol name carries pegged-asset ticker (${peg}) rather than an independent governance token; kept only for 40/40 watchlist coverage.`;
+    } else if (nativeChain !== null) {
+      flag = 'Chain-native';
+      flag_reason = `Name matches deployed chain (${nativeChain}), indicating a chain-native module or subnet rather than a standalone pre-token protocol; kept only for 40/40 watchlist coverage.`;
+    } else if (prod) {
+      flag = 'Asset wrapper';
+      flag_reason = `Categorised as ${p.category ?? 'product/wrapper'} rather than a standalone pre-token protocol; kept only for 40/40 watchlist coverage.`;
+    }
     candidates.push({
       slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd,
       change_7d: p.change_7d, listed_at: p.listed_at, age_days: ageDays(snapshot.as_of, p.listed_at),
       listing: watched ? 'watchlist' : p.tvl_usd < snapshot.floor_usd ? 'early' : 'off-list',
       family: token,
+      eligible: flag === null,
+      flag,
+      flag_reason,
     });
   }
-  return { candidates, live, product, family };
+  return { candidates, live, product, family, pegged, chain_native };
 }
 
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
-  const { candidates, live, product, family } = sortOut(snapshot);
+  const { candidates, live, product, family, pegged, chain_native } = sortOut(snapshot);
   const isComparable = (p: SnapshotProtocol): boolean => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0 && !isProduct(p);
   const comparables: Comparable[] = live.filter(isComparable).map((p) => ({
     slug: p.slug, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd,
@@ -459,13 +514,15 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     });
 
   const on = (listing: Listing): number => board.filter((r) => r.listing === listing).length;
+  const flaggedWatchlist = board.filter((r) => !r.eligible).length;
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
     floor_usd: snapshot.floor_usd,
     calibration,
     counts: {
-      protocols: snapshot.protocols.length, live: live.length, product, family, ranked: board.length,
+      protocols: snapshot.protocols.length, live: live.length, product, family, pegged, chain_native,
+      flagged_watchlist: flaggedWatchlist, clean: board.length - flaggedWatchlist, ranked: board.length,
       watchlist: snapshot.watchlist.length, watchlist_covered: on('watchlist'), early: on('early'), off_list: on('off-list'),
     },
     playbooks: PLAYBOOKS,
@@ -473,6 +530,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
       rank: r.rank, rank_low: r.rank_low, rank_high: r.rank_high, slug: r.slug, name: r.name,
       category: r.category, chains: r.chains, tvl_usd: r.tvl_usd, change_7d: r.change_7d,
       listed_at: r.listed_at, age_days: r.age_days, listing: r.listing, family: r.family,
+      eligible: r.eligible, flag: r.flag, flag_reason: r.flag_reason,
       implied_value_usd: r.implied_value_usd,
     })),
     live: live
