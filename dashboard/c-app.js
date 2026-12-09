@@ -11,7 +11,6 @@ const matched=rows.filter(r=>r.s.implied===r.implied_value_usd).length;
 const payRows=rows.filter(r=>r.plan.pays),payingCount=payRows.length,watchPaying=payRows.filter(isW).length;
 const medNet=M.quantile(payRows.map(r=>r.plan.net),0.5),lowPay=payRows.filter(r=>(r.s.low*K.drop_share/r.tvl_usd)*r.plan.capital>=r.plan.fees).length;
 const missCut=Math.round((1-cv.huber_5x5.miss_x/cv.const_5x5.miss_x)*100),qSpread=(cv.top_q_med_usd/(cv.bot_q_med_usd||1)).toFixed(1);
-const sparseCount=rows.filter(r=>M.categoryOf(r,cal).n<K.cat_min).length;
 const bySlug=Object.fromEntries(rows.map(r=>[r.slug,r])),comparables=D.live.filter(p=>p.comparable);
 
 const f1=n=>n.toFixed(1),f2=n=>n.toFixed(2),f3=n=>n.toFixed(3),f4=n=>n.toFixed(4);
@@ -124,7 +123,7 @@ const dialog=$('detail');let pushed=false;
 function open(slug){
 const r=bySlug[slug],fresh=!dialog.open&&state.p!==slug;if(!r){state.p='';return}
 state.p=slug;writeHash(fresh);pushed=pushed||fresh;
-const s=r.s,c=M.categoryOf(r,cal),p=r.plan,at=order.indexOf(r);
+const s=r.s,sec=cal.sectors[s.sector]||{n:0,factor:1},p=r.plan,at=order.indexOf(r);
 const navBtn=(by,lb)=>{const to=order[at+by];return el('button.plain',{type:'button',disabled:at<0||!to?'':null,click:()=>open(to.slug)},lb)};
 const sameCat=comparables.filter(x=>x.category===r.category),alike=sameCat.length>=K.cat_min;
 const near=(alike?sameCat:comparables).slice().sort((a,b)=>Math.abs(Math.log(a.tvl_usd/r.tvl_usd))-Math.abs(Math.log(b.tvl_usd/r.tvl_usd))).slice(0,3);
@@ -151,7 +150,7 @@ r.listing==='off-list'&&el('p.warn','Off watchlist (parent protocol); value may 
 el('table.build',el('thead',el('tr',el('th','Itemised calculation'),el('th.r','Contribution'))),
 el('tbody',
 bRow('Size curve (TVL)',`${usd(r.tvl_usd)} TVL (${usd(cal.at_100m_usd)} × (TVL/$100M)^${f3(cal.exponent)})`,usd(s.curve_usd)),
-bRow(`Category (${s.sector})`,c.n>=K.cat_min?`${pl(c.n,'live peer')} in ${r.category}, blended to ${s.sector}`:`Sparse (${c.n} live); inherits ${s.sector}`,times(s.category)),
+bRow(`Sector (${s.sector})`,`${pl(sec.n,'live peer')} in ${s.sector} (${r.category})`,times(s.category)),
 bRow('7-day growth (judgement)',grSub,times(s.growth)),
 bRow('Age on record (fitted)',ageSub,times(s.age)),
 bRow('Chains deployed (fitted)',`${pl(r.chains.length,'chain')} (log₂ scale)`,times(s.chains))),
@@ -171,10 +170,10 @@ if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
 dialog.onclose=()=>{untip();state.p='';if(pushed){pushed=false;history.back()}else writeHash()};
 dialog.onclick=e=>{if(e.target===dialog)dialog.close()};
 
-const equation=()=>el('p.equation',el('b','V'),` = ${usd(cal.at_100m_usd)} × (TVL/$100M)`,el('sup',f3(cal.exponent)),' × cat × growth × age × chains');
+const equation=()=>el('p.equation',el('b','V'),` = ${usd(cal.at_100m_usd)} × (TVL/$100M)`,el('sup',f3(cal.exponent)),' × sector × growth × age × chains');
 const terms=()=>el('dl.terms',dlItems([
 ['Size curve',`Outlier-resistant Huber fit on ${cal.comparables} live tokens`],
-['Category',`Blended to sector medians (${sparseCount}/${rows.length} sparse)`],
+['Sector',`Shrunk 6-sector medians (drops noisy category offsets)`],
 ['7d growth',`Stated ±20% tilt vs ${pct(cal.stats.med_growth)} live median`],
 ['Age/chains',`Fitted; older pre-token runs lower (floor ${Math.round(cal.stats.min_age)}d)`],
 ['LOO bands',`Leave-one-out 50% (${cal.band_low}×–${cal.band_high}×) & 80% error bands`],
@@ -186,14 +185,14 @@ $('view-method').replaceChildren(
 el('h2','Plain-language guide'),
 el('p',`Implied value asks what each pre-token protocol would trade for if priced like the ${cal.comparables} live tokens here:`),
 el('dl.terms',dlItems([
-['Huber fit','Outlier-resistant log cap vs TVL fit (Huber IRLS, δ=1.345·MAD, L2) downweighting extreme tokens.'],
+['Huber fit','Outlier-resistant log cap vs TVL fit (Huber IRLS, δ=0.8·MAD, L2) downweighting extreme tokens.'],
 ['LOO bands','Hides each live token once, refits on the rest, and turns held-out misses into 50% & 80% ranges.'],
 ['Platt odds',`Monotonic L2 map of value into P(cap ≥ ${short(cal.peer_median_usd)} | trades); never predicts launch.`],
 ])),
-el('h2','Value model (radar-5)'),equation(),terms(),
-el('p',`Growth is a stated ±20% tanh tilt, not a fitted slope. Age (floor ${Math.round(cal.stats.min_age)}d; undated flag) lowers value over time. ${sparseCount}/${rows.length} sparse rows (<3 live) inherit sector.`),
+el('h2','Value model (radar-6)'),equation(),terms(),
+el('p',`Growth is a stated ±20% tanh tilt, not a fitted slope. Age (floor ${Math.round(cal.stats.min_age)}d; undated flag) lowers value over time. Residuals pool at 6 sectors (n/(n+10)) rather than 27 sparse categories, cutting variance.`),
 el('h2',`Out-of-sample checks (n = ${cal.comparables})`),
-el('p','All terms, factors, LOO bands & Platt curves refit inside each fold. Nested 8×5-fold CV gives ~3.0× miss (~3.1× R1 ensemble).'),
+el('p','All terms, factors, LOO bands & Platt curves refit inside each fold. Nested 8×5-fold CV gives 2.85×–2.97× miss (vs 2.91×–3.05× radar-5).'),
 el('table',el('thead',el('tr',['Model','Typical miss','MAE','RMSE','R²','Spearman'].map((t,i)=>el(i?'th.r':'th',t)))),
 el('tbody',mRow('Constant median cap (LOO)',cv.const_loo,0,1),mRow('Constant median cap (5×5 CV)',cv.const_5x5,0,1),mRow('Flat mcap / TVL (LOO)',cv.flat_loo),mRow('Huber + growth tilt (LOO)',cv.huber_loo,1),mRow('Huber + growth tilt (5×5 CV)',cv.huber_5x5,1))),
 el('h2','Uncertainty & peer odds (5×5 CV)'),
@@ -252,17 +251,17 @@ else{drawTable($('board-table'),boardCols,shown,'value',open);drawScope()}
 const go=()=>{
 const live=state.tab==='live';
 $('title').textContent=live?'Protocols with a live token on record':`${N.ranked} pre-token protocols ranked by implied token value`;
-$('lede').textContent=live?`Kept off the ranking. The ${cal.comparables} non-product tokens with a market cap train the outlier-resistant (Huber) size curve and category factors.`
+$('lede').textContent=live?`Kept off the ranking. The ${cal.comparables} non-product tokens with a market cap train the outlier-resistant (Huber) size curve and sector factors.`
 :`${N.clean} clean + ${N.flagged_watchlist} watchlist caveats · Huber on ${cal.comparables} live tokens: ${missCut}% tighter (${f2(cv.huber_5x5.miss_x)}× vs ${f2(cv.const_5x5.miss_x)}× CV; ${Math.round(cv.top_q_prec*100)}% top-Q beat med).`;
 draw();
 };
 
-const top=rows[0],bestPay=rows.find(r=>r.eligible&&r.plan.pays)||rows.find(r=>r.plan.pays);
+const top=rows.find(r=>r.eligible)||rows[0],bestPay=rows.find(r=>r.eligible&&r.plan.pays)||rows.find(r=>r.plan.pays);
 const pickCard=(label,r,pay)=>{const p=r.plan,s=r.s,rt=((s.implied*K.drop_share/r.tvl_usd)*100).toFixed(2);return el(`button.pick${pay?'.pay':''}`,{type:'button',click:()=>open(r.slug),mouseenter:()=>heat(r.slug),mouseleave:()=>heat('')},
 el('div.pick-t',el('span.pick-e',label),el('b',r.name),badges(r),el('strong.pick-v',usd(s.implied)),el('span.pick-r',`(${short(s.low)}–${short(s.high)})`)),
 el('div.pick-s',el('span',[`${usd(r.tvl_usd)} TVL`,r.category+(s.category>=1.15?` (${times(s.category)})`:''),r.change_7d!=null?`${pct(r.change_7d)} 7d`:''].filter(Boolean).join(' · ')),
 el(p.pays?'span.up':'span',p.pays?`Pays from ${fmtD(p.break_even)} · ${fmtD(p.capital)} plan (+$${f2(p.net)} net, ${p.hold_days}d)`:p.break_even?`Breaks even at ${fmtD(p.break_even)} (${rt}% pro-rata · ${r.tvl_usd>=5e8?'whale TVL':`above ${fmtD(p.limit)} cap`})`:'Points probe only (fees > 10% yield)')))};
-build($('picks'),[0,pickCard('#1 implied value',top,top.plan.pays),bestPay&&bestPay!==top&&pickCard(`Highest rank that pays · #${bestPay.rank}`,bestPay,1)]);
+build($('picks'),[0,pickCard(top.eligible?`#1 clean implied value${top.rank>1?` · rank #${top.rank}`:''}`:'#1 implied value',top,top.plan.pays),bestPay&&bestPay!==top&&pickCard(`Highest rank that pays · #${bestPay.rank}`,bestPay,1)]);
 
 $('stamp').textContent=`DefiLlama snapshot, ${new Date(`${D.as_of}T00:00:00Z`).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'})}`;
 $('n-board').textContent=N.ranked;$('n-live').textContent=N.live;
@@ -270,9 +269,8 @@ build($('stats'),[0,dlItems([[`Watchlist · ${N.clean} clean`,`${N.watchlist_cov
 build($('formula'),[0,el('h2','How values are estimated'),equation(),el('dl.cv-strip',dlItems([['5-fold error',`${f2(cv.huber_5x5.miss_x)}×`],['Top-Q beat med',`${f1(cv.top_q_prec*100)}%`],['50% band hits',`${f1(cv.cov50*100)}%`]])),terms()]);
 $('fit-note').textContent=`${cal.comparables} live comparables; shaded band is the 50% leave-one-out range (${cal.band_low}×–${cal.band_high}×) — half of held-out tokens land inside it.`;
 $('fit-chart').append(fitChart(null,290));
-const used=tally(rows,r=>r.category);
-build($('factor-table'),[0,el('thead',el('tr',el('th','Category (sector)'),el('th.r','Live · Factor'))),
-el('tbody',Object.keys(cal.categories).filter(k=>used[k]).sort((a,b)=>cal.categories[b].factor-cal.categories[a].factor).map(k=>kvRow([`${k} (${cal.categories[k].sector})`,`${cal.categories[k].n} · ${times(cal.categories[k].factor)}`])))]);
+build($('factor-table'),[0,el('thead',el('tr',el('th','Sector'),el('th.r','Live · Factor'))),
+el('tbody',Object.keys(cal.sectors).sort((a,b)=>cal.sectors[b].factor-cal.sectors[a].factor).map(k=>kvRow([k,`${cal.sectors[k].n} · ${times(cal.sectors[k].factor)}`])))]);
 method();
 
 const setList=v=>{state.watch=v==='watchlist'?'1':'';state.list=state.watch?'':v};

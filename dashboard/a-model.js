@@ -1,10 +1,10 @@
-// Value model (radar-5). Shared by main.ts (board.json) and the browser (live recomputation).
+// Value model (radar-6). Shared by main.ts (board.json) and the browser (live recomputation).
 // Only snapshot fields enter; no protocol is named, and every parameter is refitted from live comparables.
 //
-// Implied value = size_curve(TVL) * category_factor * growth_tilt * age_factor * chains_factor
-//   1. Huber IRLS (delta = 1.345 * MAD, L2 penalty) fits TVL exponent, clamped age, undated flag & log2 chains
-//      on live comparables after dividing out the stated growth tilt.
-//   2. Category residuals shrink toward sector medians (n >= 3; sparse categories inherit their sector prior).
+// Implied value = size_curve(TVL) * sector_factor * growth_tilt * age_factor * chains_factor
+//   1. Huber IRLS (delta = 0.8 * MAD, L2 penalty) fits TVL exponent, clamped age, undated flag & log2 chains
+//      on live comparables after dividing out the stated growth tilt (tighter cutoff resists heavy tails).
+//   2. Sector-pooled residuals shrink toward 0 by n/(n+10) (n >= 3); sparse category offsets are dropped to cut variance.
 //   3. Growth tilt = 1 + 0.20 * tanh((change_7d - live_median) / 25), a stated positive judgement (+-20% cap).
 //   4. Uncertainty: leave-one-out 50%/80% value ranges, Platt-calibrated peer odds (conditional on a token
 //      trading; never an issuance forecast), and seeded bootstrap rank stability across 200 model refits.
@@ -12,9 +12,9 @@
   'use strict';
 
   const K = {
-    version: 'radar-5', pivot_usd: 1e8, huber_delta: 1.345, huber_iters: 25,
+    version: 'radar-6', pivot_usd: 1e8, huber_delta: 0.8, huber_iters: 25,
     huber_pen: [0, 0.5, 25, 25, 25], // [intercept, log TVL, log age, undated, log2 chains]
-    growth_cap: 0.20, growth_scale: 25, cat_min: 3, cat_shrink: 18, sec_shrink: 14, cat_cap: 10,
+    growth_cap: 0.20, growth_scale: 25, cat_min: 3, sec_shrink: 10, cat_cap: 10,
     boot_draws: 200, boot_seed: 20261114, drop_share: 0.10, // Farm scenario share only; never enters value or rank.
   };
 
@@ -91,17 +91,16 @@
   }
 
   function fitHierarchy(live, resids) {
-    const cap = Math.log(K.cat_cap), secG = {}, catG = {}, sec = {}, cat = {};
+    const cap = Math.log(K.cat_cap), secG = {}, sec = {};
     live.forEach((p, i) => {
-      const c = p.category || 'Other', s = sectorOf(c);
-      (secG[s] = secG[s] || []).push(resids[i]); (catG[c] = catG[c] || []).push(resids[i]);
+      const s = sectorOf(p.category || 'Other');
+      (secG[s] = secG[s] || []).push(resids[i]);
     });
     const clamp = (v) => Math.max(-cap, Math.min(cap, v));
     Object.keys(secG).sort().forEach((s) => { const a = secG[s]; sec[s] = a.length >= K.cat_min ? (clamp(median(a)) * a.length) / (a.length + K.sec_shrink) : 0; });
-    Object.keys(catG).sort().forEach((c) => { const a = catG[c], b = sec[sectorOf(c)] || 0; cat[c] = a.length < K.cat_min ? b : b + (clamp(median(a) - b) * a.length) / (a.length + K.cat_shrink); });
-    return { sec, cat };
+    return { sec, cat: {} };
   }
-  const hierVal = (h, c) => (Object.hasOwn(h.cat, c || 'Other') ? h.cat[c || 'Other'] : (h.sec[sectorOf(c)] || 0));
+  const hierVal = (h, c) => (h.sec[sectorOf(c)] || 0);
 
   function fitRaw(live) {
     const st = trainStats(live), X = live.map((p) => features(p, st));
