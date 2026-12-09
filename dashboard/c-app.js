@@ -8,8 +8,8 @@ const cal=D.calibration,K=M.K,N=D.counts,cv=cal.cv,isW=r=>r.listing==='watchlist
 D.rows.concat(D.live).forEach(p=>{p.category=p.category||'Other'});
 const rows=D.rows.map(r=>{const s=M.score(r,cal);return{...r,s,plan:F.plan(r,D.playbooks,s)}});
 const matched=rows.filter(r=>r.s.implied===r.implied_value_usd).length;
-const payRows=rows.filter(r=>r.plan.pays),payingCount=payRows.length,watchPaying=payRows.filter(isW).length;
-const medNet=M.quantile(payRows.map(r=>r.plan.net),0.5),lowPay=payRows.filter(r=>(r.s.low*K.drop_share/r.tvl_usd)*r.plan.capital>=r.plan.fees).length;
+const payRows=rows.filter(r=>r.plan.pays),payingCount=payRows.length,cleanPay=payRows.filter(r=>r.eligible),cleanPaying=cleanPay.length,watchPaying=payRows.filter(isW).length;
+const medNet=M.quantile(payRows.map(r=>r.plan.net),0.5),cleanMed=M.quantile(cleanPay.map(r=>r.plan.net),0.5),lowPay=payRows.filter(r=>(r.s.low*K.drop_share/r.tvl_usd)*r.plan.capital>=r.plan.fees).length;
 const missCut=Math.round((1-cv.huber_5x5.miss_x/cv.const_5x5.miss_x)*100),qSpread=(cv.top_q_med_usd/(cv.bot_q_med_usd||1)).toFixed(1);
 const bySlug=Object.fromEntries(rows.map(r=>[r.slug,r])),comparables=D.live.filter(p=>p.comparable);
 
@@ -26,8 +26,9 @@ function el(t){const s=t.split('.'),n=doc.createElement(s[0]);if(s[1])n.classNam
 const SVG=doc.querySelector('.brand svg').namespaceURI;
 function sv(t){const s=t.split('.'),n=doc.createElementNS(SVG,s[0]);if(s[1])n.setAttribute('class',s.slice(1).join(' '));return build(n,arguments)}
 const kvRow=([k,v])=>el('tr',el('td',k),el('td.r',String(v))),dlItems=a=>a.map(([k,v,c,t])=>el('div',t?{title:t}:null,el('dt',k),el(c?`dd.${c}`:'dd',String(v))));
+let drawn='';
 const state={tab:'board',q:'',category:'',chain:'',clean:'',watch:'',pays:'',list:'',sort:'',dir:'',p:''};
-const readHash=()=>{const h=new URLSearchParams(location.hash.slice(1));for(const k in state)state[k]=h.get(k)||'';if(state.list==='clean'){state.clean='1';state.list=''}if(!['board','live','method'].includes(state.tab))state.tab='board'};
+const readHash=()=>{const raw=location.hash.slice(1),h=new URLSearchParams(raw);for(const k in state)state[k]=h.get(k)||'';if(!drawn&&!raw)state.clean='1';if(state.list==='clean'){state.clean='1';state.list=''}if(!['board','live','method'].includes(state.tab))state.tab='board'};
 const writeHash=p=>{const h=new URLSearchParams();for(const k in state)if(state[k]&&!(k==='tab'&&state[k]==='board'))h.set(k,state[k]);history[p?'pushState':'replaceState'](null,'',`#${h}`)};
 const matches=p=>{
 if(state.category&&p.category!==state.category||state.chain&&!p.chains.includes(state.chain))return false;
@@ -36,7 +37,7 @@ const q=state.q.trim().toLowerCase();
 return !q||[p.name,p.slug,p.symbol,p.category,...p.chains,...p.chains.map(F.chainLabel)].join(' ').toLowerCase().includes(q);
 };
 const LISTING={watchlist:'On watchlist',early:'Below floor','off-list':'Has parent protocol'},maxValue=rows[0].s.implied;
-const badges=r=>[isW(r)&&el('i.dot.on',{title:LISTING.watchlist,role:'img','aria-label':LISTING.watchlist}),r.listing==='off-list'&&el('span.tag',{title:LISTING['off-list']},'Has a parent'),r.flag&&el('span.tag.flag',{title:r.flag_reason},r.flag)];
+const badges=r=>[isW(r)&&el('i.dot.on',{title:LISTING.watchlist,role:'img','aria-label':LISTING.watchlist}),r.flag&&el('span.tag.flag',{title:r.flag_reason},r.flag)];
 const boardCols=[
 ['rank','#','asc',0,0,r=>r.rank,r=>el('td.rank',{title:`Rank stability (10–90% across ${K.boot_draws} refits): #${r.rank_low}–#${r.rank_high}`},r.rank,el('span.sub',`${r.rank_low}–${r.rank_high}`))],
 ['name','Protocol','asc',0,0,r=>r.name.toLowerCase(),r=>el('td.who',el('button',{type:'button'},r.name),badges(r),el('small',`${r.category} on ${chains(r)}`))],
@@ -146,7 +147,6 @@ el('dl.pills',dlItems([
 ['Breaks even at',p.break_even?fmtD(p.break_even):'Points only',p.pays?'up':'','Smallest deposit whose 10% pro-rata share clears fees'],
 ])),
 r.flag&&el('p.warn',`${r.flag}: ${r.flag_reason}`),
-r.listing==='off-list'&&el('p.warn','Off watchlist (parent protocol); value may accrue to parent.'),
 el('table.build',el('thead',el('tr',el('th','Itemised calculation'),el('th.r','Contribution'))),
 el('tbody',
 bRow('Size curve (TVL)',`${usd(r.tvl_usd)} TVL (${usd(cal.at_100m_usd)} × (TVL/$100M)^${f3(cal.exponent)})`,usd(s.curve_usd)),
@@ -192,7 +192,7 @@ el('dl.terms',dlItems([
 el('h2','Value model (radar-6)'),equation(),terms(),
 el('p',`Growth is a stated ±20% tanh tilt, not a fitted slope. Age (floor ${Math.round(cal.stats.min_age)}d; undated flag) lowers value over time. Residuals pool at 6 sectors (n/(n+10)) rather than 27 sparse categories, cutting variance.`),
 el('h2',`Out-of-sample checks (n = ${cal.comparables})`),
-el('p','All terms, factors, LOO bands & Platt curves refit inside each fold. Nested 8×5-fold CV gives 2.85×–2.97× miss (vs 2.91×–3.05× radar-5).'),
+el('p','All terms, factors, LOO bands & Platt curves refit inside each fold. Nested 8×5-fold CV gives 2.85×–2.97× miss.'),
 el('table',el('thead',el('tr',['Model','Typical miss','MAE','RMSE','R²','Spearman'].map((t,i)=>el(i?'th.r':'th',t)))),
 el('tbody',mRow('Constant median cap (LOO)',cv.const_loo,0,1),mRow('Constant median cap (5×5 CV)',cv.const_5x5,0,1),mRow('Flat mcap / TVL (LOO)',cv.flat_loo),mRow('Huber + growth tilt (LOO)',cv.huber_loo,1),mRow('Huber + growth tilt (5×5 CV)',cv.huber_5x5,1))),
 el('h2','Uncertainty & peer odds (5×5 CV)'),
@@ -203,9 +203,9 @@ el('table',el('tbody',[
 ['Platt peer odds',`Brier ${f4(cv.brier)} vs ${f4(cv.brier_base)} base · ECE ${f4(cv.ece)} · AUC ${f3(cv.auc)} CV (LOO 90% CI ${f2(cv.auc_ci[0])}–${f2(cv.auc_ci[1])})`],
 ].map(kvRow))),
 el('h2','Break-even pro-rata farm planner'),
-el('p',`6–7 costed steps/row. At 10% pro-rata (0.10×implied/TVL) and cap min($1k, 0.1% TVL), halved <180d, fees test $50 steps from $100. Paying rows (${payingCount}/${rows.length}; ${watchPaying}/${N.watchlist} watchlist; med net +$${f2(medNet)}; ${lowPay}/${payingCount} clear fees at 50%-low) size for peak net in cap. Higher break-evens state exact capital (≤$50k, or fees >10% yield) + $100 probe. Full deposit at risk; not advice.`),
+el('p',`6–7 costed steps/row. At 10% pro-rata (0.10×implied/TVL) and cap min($1k, 0.1% TVL), halved <180d, fees test $50 steps from $100. Paying rows (${payingCount}/${rows.length}; ${cleanPaying}/${N.clean} clean; ${watchPaying}/${N.watchlist} watchlist; med net +$${f2(medNet)}; ${lowPay}/${payingCount} clear fees at 50%-low) size for peak net in cap. Higher break-evens state exact capital (≤$50k, or fees >10% yield) + $100 probe. Full deposit at risk; not advice.`),
 el('h2','Eligibility rules & snapshot limits'),
-el('p',`Generic snapshot fields only (mcap, gecko_id, symbol, category, chains, ticker syntax) — zero hardcoded names. For ${N.watchlist}/${N.watchlist} watchlist coverage, ${N.flagged_watchlist} flagged caveats stay ranked with badges (toggle "Clean only" to hide). Off-record tokens on unrelated chains remain a snapshot limit.`),
+el('p',`Generic snapshot fields only (mcap, gecko_id, symbol, category, chains, ticker syntax) — zero hardcoded names. ${N.flagged} flagged rows (${N.flagged_watchlist} watchlist caveats for ${N.watchlist}/${N.watchlist} coverage + ${N.off_list} off-list parent rows) stay ranked with badges and are hidden by default ("Clean only"). Off-record tokens on unrelated chains remain a snapshot limit.`),
 el('table',el('tbody',[
 ['Snapshot protocols',N.protocols],
 ['Live tokens on record (Token trades)',`−${N.live}`],
@@ -213,7 +213,7 @@ el('table',el('tbody',[
 ['Same-family live token',`−${N.family}`],
 ['Pegged-asset ticker (e.g. thUSD, avUSD)',`−${N.pegged}`],
 ['Chain-native module/subnet (matches chain)',`−${N.chain_native}`],
-[`Ranked (${N.clean} clean + ${N.flagged_watchlist} caveats; ${N.watchlist_covered}/${N.watchlist} watchlist, ${N.early} early, ${N.off_list} off-list)`,N.ranked],
+[`Ranked (${N.clean} clean + ${N.flagged} flagged: ${N.flagged_watchlist} watchlist caveats, ${N.off_list} parent; ${N.watchlist_covered}/${N.watchlist} watchlist, ${N.early} early)`,N.ranked],
 ].map(kvRow))),
 el('p',`Recomputed ${matched}/${rows.length} rows on load — exact match with board.json.`));
 }
@@ -252,20 +252,20 @@ const go=()=>{
 const live=state.tab==='live';
 $('title').textContent=live?'Protocols with a live token on record':`${N.ranked} pre-token protocols ranked by implied token value`;
 $('lede').textContent=live?`Kept off the ranking. The ${cal.comparables} non-product tokens with a market cap train the outlier-resistant (Huber) size curve and sector factors.`
-:`${N.clean} clean + ${N.flagged_watchlist} watchlist caveats · Huber on ${cal.comparables} live tokens: ${missCut}% tighter (${f2(cv.huber_5x5.miss_x)}× vs ${f2(cv.const_5x5.miss_x)}× CV; ${Math.round(cv.top_q_prec*100)}% top-Q beat med).`;
+:`${N.clean} clean + ${N.flagged} flagged (${N.flagged_watchlist} watchlist caveats, ${N.off_list} parent) · Huber on ${cal.comparables} live tokens: ${missCut}% tighter (${f2(cv.huber_5x5.miss_x)}× vs ${f2(cv.const_5x5.miss_x)}× CV; ${Math.round(cv.top_q_prec*100)}% top-Q beat med).`;
 draw();
 };
 
-const top=rows.find(r=>r.eligible)||rows[0],bestPay=rows.find(r=>r.eligible&&r.plan.pays)||rows.find(r=>r.plan.pays);
+const top=rows.find(r=>r.eligible)||rows[0],bestNet=(cleanPay.length?cleanPay:payRows).slice().sort((a,b)=>b.plan.net-a.plan.net||a.rank-b.rank)[0];
 const pickCard=(label,r,pay)=>{const p=r.plan,s=r.s,rt=((s.implied*K.drop_share/r.tvl_usd)*100).toFixed(2);return el(`button.pick${pay?'.pay':''}`,{type:'button',click:()=>open(r.slug),mouseenter:()=>heat(r.slug),mouseleave:()=>heat('')},
 el('div.pick-t',el('span.pick-e',label),el('b',r.name),badges(r),el('strong.pick-v',usd(s.implied)),el('span.pick-r',`(${short(s.low)}–${short(s.high)})`)),
 el('div.pick-s',el('span',[`${usd(r.tvl_usd)} TVL`,r.category+(s.category>=1.15?` (${times(s.category)})`:''),r.change_7d!=null?`${pct(r.change_7d)} 7d`:''].filter(Boolean).join(' · ')),
 el(p.pays?'span.up':'span',p.pays?`Pays from ${fmtD(p.break_even)} · ${fmtD(p.capital)} plan (+$${f2(p.net)} net, ${p.hold_days}d)`:p.break_even?`Breaks even at ${fmtD(p.break_even)} (${rt}% pro-rata · ${r.tvl_usd>=5e8?'whale TVL':`above ${fmtD(p.limit)} cap`})`:'Points probe only (fees > 10% yield)')))};
-build($('picks'),[0,pickCard(top.eligible?`#1 clean implied value${top.rank>1?` · rank #${top.rank}`:''}`:'#1 implied value',top,top.plan.pays),bestPay&&bestPay!==top&&pickCard(`Highest rank that pays · #${bestPay.rank}`,bestPay,1)]);
+build($('picks'),[0,pickCard(top.eligible?`#1 clean implied value${top.rank>1?` · rank #${top.rank}`:''}`:'#1 implied value',top,top.plan.pays),bestNet&&bestNet!==top&&pickCard(`Highest net · clean · #${bestNet.rank}`,bestNet,1)]);
 
 $('stamp').textContent=`DefiLlama snapshot, ${new Date(`${D.as_of}T00:00:00Z`).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'})}`;
 $('n-board').textContent=N.ranked;$('n-live').textContent=N.live;
-build($('stats'),[0,dlItems([[`Watchlist · ${N.clean} clean`,`${N.watchlist_covered} of ${N.watchlist}`,'',`${N.clean} clean pre-token + ${N.flagged_watchlist} flagged watchlist caveats`],['Pre-token TVL',usd(rows.reduce((t,r)=>t+r.tvl_usd,0))],[`5-fold error (−${missCut}%)`,`${f2(cv.huber_5x5.miss_x)}× vs ${f2(cv.const_5x5.miss_x)}×`,'hi','Median out-of-sample error vs guessing median cap'],[`Pay in cap (+$${Math.round(medNet)} med)`,`${payingCount} of ${rows.length}`,'',`${payingCount} paying inside $1k cap ($500 <180d); median net +$${f2(medNet)}`]])]);
+build($('stats'),[0,dlItems([[`Watchlist · ${N.clean} clean`,`${N.watchlist_covered} of ${N.watchlist}`,'',`${N.clean} clean pre-token + ${N.flagged} flagged (${N.flagged_watchlist} watchlist caveats, ${N.off_list} parent)`],['Pre-token TVL',usd(rows.reduce((t,r)=>t+r.tvl_usd,0))],[`5-fold error (−${missCut}%)`,`${f2(cv.huber_5x5.miss_x)}× vs ${f2(cv.const_5x5.miss_x)}×`,'hi','Median out-of-sample error vs guessing median cap'],[`Clean pay in cap (+$${Math.round(cleanMed)} med)`,`${cleanPaying} of ${N.clean}`,'',`${cleanPaying}/${N.clean} clean (${payingCount}/${rows.length} all) pay inside $1k cap ($500 <180d); clean median net +$${f2(cleanMed)}`]])]);
 build($('formula'),[0,el('h2','How values are estimated'),equation(),el('dl.cv-strip',dlItems([['5-fold error',`${f2(cv.huber_5x5.miss_x)}×`],['Top-Q beat med',`${f1(cv.top_q_prec*100)}%`],['50% band hits',`${f1(cv.cov50*100)}%`]])),terms()]);
 $('fit-note').textContent=`${cal.comparables} live comparables; shaded band is the 50% leave-one-out range (${cal.band_low}×–${cal.band_high}×) — half of held-out tokens land inside it.`;
 $('fit-chart').append(fitChart(null,290));
@@ -276,14 +276,13 @@ method();
 const setList=v=>{state.watch=v==='watchlist'?'1':'';state.list=state.watch?'':v};
 qsa('[data-tab]').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;state.sort=state.dir='';go()});
 $('q').oninput=()=>{state.q=$('q').value;draw()};
-['category','chain','list'].forEach(k=>{$(k).onchange=()=>{state[k]=$(k).value;if(k==='list')setList(state[k]);draw()}});
-$('clean').onchange=()=>{state.clean=$('clean').checked?'1':'';draw()};
+['category','chain','list'].forEach(k=>{$(k).onchange=()=>{state[k]=$(k).value;if(k==='list'){setList(state[k]);if(state.list==='off-list')state.clean=''}draw()}});
+$('clean').onchange=()=>{state.clean=$('clean').checked?'1':'';if(state.clean&&state.list==='off-list')state.list='';draw()};
 $('watch').onchange=()=>{setList($('watch').checked?'watchlist':'');draw()};
 $('pays').onchange=()=>{state.pays=$('pays').checked?'1':'';draw()};
 $('clear').onclick=()=>{state.q=state.category=state.chain=state.clean=state.watch=state.pays=state.list='';draw();$('q').focus()};
 doc.querySelector('.skip').onclick=e=>{e.preventDefault();$('main').focus()};
 $('filters').onsubmit=e=>e.preventDefault();
-let drawn='';
 const fromHash=()=>{const before=drawn&&JSON.stringify({...state,p:''});readHash();if(before!==JSON.stringify({...state,p:''}))go();drawn='1';if(state.p)open(state.p);else{pushed=false;if(dialog.open)dialog.close()}};
 window.onhashchange=fromHash;fromHash();
 })();
