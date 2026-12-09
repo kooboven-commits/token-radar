@@ -2,7 +2,7 @@
 // and break-even farm plans via RadarFarm.plan (b-farm.js), verifying exact agreement with board.json.
 (()=>{
 'use strict';
-const D=window.RADAR,M=window.RadarModel,F=window.RadarFarm,doc=document,$=id=>doc.getElementById(id),qs=s=>doc.querySelector(s),qsa=s=>doc.querySelectorAll(s);
+const D=window.RADAR,M=window.RadarModel,F=window.RadarFarm,doc=document,$=id=>doc.getElementById(id),qsa=s=>doc.querySelectorAll(s);
 if(!D){$('title').textContent='No data yet: run main.ts to write data.js';return}
 const cal=D.calibration,K=M.K,N=D.counts,cv=cal.cv,isW=r=>r.listing==='watchlist';
 D.rows.concat(D.live).forEach(p=>{p.category=p.category||'Other'});
@@ -17,16 +17,15 @@ const bySlug=Object.fromEntries(rows.map(r=>[r.slug,r])),comparables=D.live.filt
 const f1=n=>n.toFixed(1),f2=n=>n.toFixed(2),f3=n=>n.toFixed(3),f4=n=>n.toFixed(4);
 const usd=n=>n==null?'n/a':n>=1e9?`$${f2(n/1e9)}B`:n>=1e6?`$${f1(n/1e6)}M`:n>=1e3?`$${Math.round(n/1e3)}K`:`$${n<10?f2(n):Math.round(n)}`;
 const short=v=>usd(v).replace(/\.0+(?=\D|$)/,''),times=n=>`× ${f2(n)}`,hours=m=>m<60?`${m}m`:`${f1(m/60)}h`,pl=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
-const num=n=>Math.round(n).toLocaleString('en-US'),fmtD=n=>`$${num(n)}`,dUsd=v=>v<100?`$${f2(v)}`:usd(v),medCap=`$${f2(cal.peer_median_usd/1e6)}M`,bt=o=>({type:'button',...o});
+const num=n=>Math.round(n).toLocaleString('en-US'),fmtD=n=>`$${num(n)}`,dUsd=v=>v<100?`$${f2(v)}`:usd(v);
 const pct=n=>n==null?'n/a':Math.abs(n)<.05?'0.0%':`${n>0?'+':'−'}${Math.abs(n)>=1000?num(Math.abs(n)):f1(Math.abs(n))}%`;
 const tone=n=>n==null||Math.abs(n)<.05?'':n>0?'.up':'.down',age=d=>d==null?'undated':d<365?`${d}d`:`${f1(d/365)}y`;
 const chains=p=>{const c=p.chains.map(F.chainLabel);return c.length>2?`${c.slice(0,2).join(', ')} +${c.length-2}`:c.join(', ')||'unlisted'};
 const isA=v=>v&&typeof v==='object'&&!Array.isArray(v)&&!(v instanceof Node);
 function build(n,a){let i=1;if(isA(a[1])){const t=a[1];i=2;for(const k in t){const v=t[k];if(typeof v==='function')n.addEventListener(k,v);else if(v!=null&&v!==false)n.setAttribute(k,v)}}for(;i<a.length;i++)[].concat(a[i]).forEach(c=>{if(c!=null&&c!==false)n.append(c)});return n}
 function el(t){const s=t.split('.'),n=doc.createElement(s[0]);if(s[1])n.className=s.slice(1).join(' ').trim();return build(n,arguments)}
-const SVG=qs('.brand svg').namespaceURI;
+const SVG=doc.querySelector('.brand svg').namespaceURI;
 function sv(t){const s=t.split('.'),n=doc.createElementNS(SVG,s[0]);if(s[1])n.setAttribute('class',s.slice(1).join(' '));return build(n,arguments)}
-const svt=(x,y,ta,txt,a)=>sv('text',{x,y,'text-anchor':ta,...a},txt);
 const kvRow=([k,v])=>el('tr',el('td',k),el('td.r',String(v))),dlItems=a=>a.map(([k,v,c,t])=>el('div',t?{title:t}:null,el('dt',k),el(c?`dd.${c}`:'dd',String(v))));
 const state={tab:'board',q:'',category:'',chain:'',clean:'',watch:'',pays:'',list:'',sort:'',dir:'',p:''};
 const readHash=()=>{const h=new URLSearchParams(location.hash.slice(1));for(const k in state)state[k]=h.get(k)||'';if(state.list==='clean'){state.clean='1';state.list=''}if(!['board','live','method'].includes(state.tab))state.tab='board'};
@@ -41,13 +40,13 @@ const LISTING={watchlist:'On watchlist',early:'Below floor','off-list':'Has pare
 const badges=r=>[isW(r)&&el('i.dot.on',{title:LISTING.watchlist,role:'img','aria-label':LISTING.watchlist}),r.listing==='off-list'&&el('span.tag',{title:LISTING['off-list']},'Has a parent'),r.flag&&el('span.tag.flag',{title:r.flag_reason},r.flag)];
 const boardCols=[
 ['rank','#','asc',0,0,r=>r.rank,r=>el('td.rank',{title:`Rank stability (10–90% across ${K.boot_draws} refits): #${r.rank_low}–#${r.rank_high}`},r.rank,el('span.sub',`${r.rank_low}–${r.rank_high}`))],
-['name','Protocol','asc',0,0,r=>r.name.toLowerCase(),r=>el('td.who',el('button',bt(),r.name),badges(r),el('small',`${r.category} on ${chains(r)}`))],
+['name','Protocol','asc',0,0,r=>r.name.toLowerCase(),r=>el('td.who',el('button',{type:'button'},r.name),badges(r),el('small',`${r.category} on ${chains(r)}`))],
 ['tvl','TVL','desc',1,0,r=>r.tvl_usd,r=>el('td.r',usd(r.tvl_usd))],
 ['growth','7d','desc',1,1,r=>r.change_7d,r=>el(`td.r.opt${tone(r.change_7d)}`,pct(r.change_7d))],
 ['age','Age','desc',1,1,r=>r.age_days,r=>el('td.r.opt',age(r.age_days))],
 ['value','Implied value','desc',1,0,r=>r.s.implied,r=>el('td',el('div.value',el('div.track',{'aria-hidden':'true'},el('i',{style:`width:${f1((r.s.implied/maxValue)*100)}%`})),el('div',el('b',usd(r.s.implied)),el('span.sub',`${short(r.s.low)}–${short(r.s.high)}`))))],
 ['be','Breaks even at','asc',1,0,r=>r.plan.break_even,r=>{const p=r.plan;return el('td.r',p.pays?[fmtD(p.break_even),el('span.tag.pays','Pays'),el('span.sub',`cap ${fmtD(p.limit)}`)]:p.break_even?[fmtD(p.break_even),el('span.sub',`above ${fmtD(p.limit)} cap`)]:['Points only',el('span.sub','fee > 10% yield')])}],
-['plan','Farm plan','desc',1,1,r=>r.plan.pays?r.plan.net:-1e6+r.plan.net,r=>{const p=r.plan,sub=`$${p.capital} probe (−$${f2(Math.abs(p.net))}) · ${p.hold_days}d`;return el('td.r.opt',p.pays?[`${fmtD(p.capital)} · $${p.fees} fees`,el('span.sub.up',`+$${f2(p.net)} net · ${p.hold_days}d, ${hours(p.minutes)}`)]:[p.break_even?`Needs ${fmtD(p.break_even)}+ · $${p.fees} fee`:`Points probe · $${p.fees} fee`,el('span.sub',sub)])}],
+['plan','Farm plan','desc',1,1,r=>r.plan.pays?r.plan.net:-1e6+r.plan.net,r=>{const p=r.plan,sub=`$${p.capital} probe (−$${f2(Math.abs(p.net))}) · ${p.hold_days}d`;return el('td.r.opt',p.pays?[`$${p.capital} · $${p.fees} fees`,el('span.sub.up',`+$${f2(p.net)} net · ${p.hold_days}d, ${hours(p.minutes)}`)]:[p.break_even?`Needs ${fmtD(p.break_even)}+ · $${p.fees} fee`:`Points probe · $${p.fees} fee`,el('span.sub',sub)])}],
 ];
 const liveCols=[
 ['name','Protocol','asc',0,0,p=>p.name.toLowerCase(),p=>el('td.who',el('b',p.name),el('small',`${p.category} on ${chains(p)}`))],
@@ -66,7 +65,7 @@ const dir=col[0]===state.sort&&state.dir?state.dir:col[2],sign=dir==='asc'?1:-1;
 list=list.slice().sort((a,b)=>{const x=col[5](a),y=col[5](b);return x==null||y==null?(x==null)-(y==null):x<y?-sign:x>y?sign:a.slug<b.slug?-1:1});
 if(onRow)order=list;
 const head=el('tr',cols.map(c=>el(`th${c[3]?'.r':''}${c[4]?'.opt':''}`,{scope:'col','aria-sort':c===col?`${dir}ending`:null},
-el('button',bt({'data-sort':c[0],click:()=>{state.dir=c===col?(dir==='asc'?'desc':'asc'):c[2];state.sort=c[0];draw();table.querySelector(`[data-sort=${c[0]}]`).focus()}}),c[1]))));
+el('button',{type:'button','data-sort':c[0],click:()=>{state.dir=c===col?(dir==='asc'?'desc':'asc'):c[2];state.sort=c[0];draw();table.querySelector(`[data-sort=${c[0]}]`).focus()}},c[1]))));
 const body=el('tbody',list.map(r=>el('tr',onRow?{'data-slug':r.slug,class:r.eligible?null:'flagged',click:()=>onRow(r.slug),mouseenter:()=>heat(r.slug),mouseleave:()=>heat('')}:null,cols.map(c=>c[6](r)))));
 table.replaceChildren(el('thead',head),body);table.hidden=!list.length;
 }
@@ -88,11 +87,11 @@ const svg=sv('svg',{viewBox:'0 0 316 276',role:'group','aria-label':'Radar of ra
 const rings=[];for(let e=Math.floor(Math.log10(maxValue));rings.length<4&&e>0;e--)[5,2,1].forEach(m=>{const v=m*10**e;if(v<maxValue*.8&&Math.log(v)>lo&&rings.length<4)rings.push(v)});
 rings.forEach(v=>svg.append(sv('circle.grid',{cx:CX,cy:CY,r:radius(v)})));
 M.SECTORS.forEach((s,i)=>{const a=i*Math.PI/3,p=at(a,R),q=at(a+Math.PI/6,R+10),t=((a+Math.PI/6)*180)/Math.PI;
-svg.append(sv('path.grid',{d:`M${CX} ${CY}L${p.join(' ')}`}),svt(q[0],q[1],'middle',s[0],{'dominant-baseline':'middle',transform:`rotate(${t>90&&t<270?t-180:t} ${q.join(' ')})`}))});
+svg.append(sv('path.grid',{d:`M${CX} ${CY}L${p.join(' ')}`}),sv('text',{x:q[0],y:q[1],'text-anchor':'middle','dominant-baseline':'middle',transform:`rotate(${t>90&&t<270?t-180:t} ${q.join(' ')})`},s[0]))});
 rows.map(r=>{
 const k=sectorIdx(r),turn=((seen[k]++*.618034)+.5)%1,p=at(((k+.07+.86*turn)*Math.PI)/3,radius(r.s.implied));
 const show=matches(r),size=2.3+Math.max(0,Math.log10(r.tvl_usd/5e6))*1.3,on=isW(r),pl=r.plan;
-const dot=sv(`circle.pt${on?(r.eligible?'.on':'.fl'):''}${show?'':'.off'}`,{cx:p[0],cy:p[1],r:size,'data-slug':r.slug});
+const dot=sv(`circle.pt${on?'.on':''}${show?'':'.off'}`,{cx:p[0],cy:p[1],r:size,'data-slug':r.slug});
 return{on,nodes:[dot,show&&sv('circle.hit',{cx:p[0],cy:p[1],r:Math.max(7,size+2),click:()=>{untip();open(r.slug)},mouseleave:()=>{untip();heat('')},
 mousemove:e=>{heat(r.slug);tip(e,r.name,[`#${r.rank} (stability ${r.rank_low}–${r.rank_high}) · ${usd(r.s.implied)}`,el('br'),`${pl.pays?`Pays from ${fmtD(pl.break_even)}`:pl.break_even?`Needs ${fmtD(pl.break_even)} to break even`:'Points/activity probe'} · ${usd(r.tvl_usd)} TVL`])}})]};
 }).sort((a,b)=>a.on-b.on).forEach(d=>build(svg,[0,d.nodes]));
@@ -109,9 +108,9 @@ const W=440,L=44,B=H-28,[x0,x1]=xs,[y0,y1]=ys;
 const X=v=>L+((W-L-8)*(Math.log(v)-x0))/(x1-x0),Y=v=>Math.max(6,Math.min(B,B-((B-22)*(Math.log(v)-y0))/(y1-y0)));
 const line=f=>[Math.exp(x0),Math.exp(x1)].map(t=>`${X(t)} ${Y(M.curve(t,cal)*f)}`);
 const svg=sv('svg',{viewBox:`0 0 ${W} ${H}`,role:'img','aria-label':`${comparables.length} live comparables vs Huber curve.`});
-decades(ys,2).forEach(v=>svg.append(sv('path.grid',{d:`M${L} ${Y(v)}H${W-8}`}),svt(L-6,Y(v)+4,'end',short(v))));
-decades(xs,1).forEach(v=>svg.append(svt(X(v),B+14,'middle',short(v))));
-svg.append(svt(W-8,H-1,'end','TVL, log'),sv('text',{x:L+4,y:12},'Market cap, log'),sv('path.band',{d:`M${line(cal.band_high).join('L')}L${line(cal.band_low).reverse().join('L')}Z`}));
+decades(ys,2).forEach(v=>svg.append(sv('path.grid',{d:`M${L} ${Y(v)}H${W-8}`}),sv('text',{x:L-6,y:Y(v)+4,'text-anchor':'end'},short(v))));
+decades(xs,1).forEach(v=>svg.append(sv('text',{x:X(v),y:B+14,'text-anchor':'middle'},short(v))));
+svg.append(sv('text',{x:W-8,y:H-1,'text-anchor':'end'},'TVL, log'),sv('text',{x:L+4,y:12},'Market cap, log'),sv('path.band',{d:`M${line(cal.band_high).join('L')}L${line(cal.band_low).reverse().join('L')}Z`}));
 comparables.forEach(p=>svg.append(sv('circle.pt',{cx:X(p.tvl_usd),cy:Y(p.mcap_usd),r:3.8,opacity:mark&&p.category!==mark.category?.35:1}),
 sv('circle.hit',{cx:X(p.tvl_usd),cy:Y(p.mcap_usd),r:9,mouseleave:untip,mousemove:e=>tip(e,p.name+(p.symbol?` (${p.symbol})`:''),[`${usd(p.mcap_usd)} cap · ${usd(p.tvl_usd)} TVL`,el('br'),p.category])})));
 svg.append(sv('path.curve',{d:`M${line(1).join('L')}`}));
@@ -126,7 +125,7 @@ function open(slug){
 const r=bySlug[slug],fresh=!dialog.open&&state.p!==slug;if(!r){state.p='';return}
 state.p=slug;writeHash(fresh);pushed=pushed||fresh;
 const s=r.s,c=M.categoryOf(r,cal),p=r.plan,at=order.indexOf(r);
-const navBtn=(by,lb)=>{const to=order[at+by];return el('button.plain',bt({disabled:at<0||!to?'':null,click:()=>open(to.slug)}),lb)};
+const navBtn=(by,lb)=>{const to=order[at+by];return el('button.plain',{type:'button',disabled:at<0||!to?'':null,click:()=>open(to.slug)},lb)};
 const sameCat=comparables.filter(x=>x.category===r.category),alike=sameCat.length>=K.cat_min;
 const near=(alike?sameCat:comparables).slice().sort((a,b)=>Math.abs(Math.log(a.tvl_usd/r.tvl_usd))-Math.abs(Math.log(b.tvl_usd/r.tvl_usd))).slice(0,3);
 const dropMid=(s.per_1k*p.capital)/1000,dropLow=(dropMid*s.low)/s.implied,gain=dropMid-p.fees;
@@ -138,13 +137,13 @@ const grSub=r.change_7d==null?'Unreported (× 1.00)':`${pct(r.change_7d)} vs ${p
 dialog.replaceChildren(
 el('div.d-head',el('div',el('h2',{id:'detail-title',tabindex:-1,autofocus:''},r.name),
 el('p',`Rank #${r.rank}/${rows.length} (refit stability #${r.rank_low}–#${r.rank_high}). ${r.category} (${s.sector}) on ${chTxt}. ${LISTING[r.listing]}.`)),
-navBtn(-1,'Previous'),navBtn(1,'Next'),el('button.plain',bt({click:()=>dialog.close()}),'Close')),
+navBtn(-1,'Previous'),navBtn(1,'Next'),el('button.plain',{type:'button',click:()=>dialog.close()},'Close')),
 el('div.d-body',
 el('section',el('h3','Implied valuation'),
 el('div.big',el('strong',usd(s.implied)),el('span',{title:'Held-out LOO error bands across live comparables'},`50% range: ${usd(s.low)}–${usd(s.high)} · 80%: ${short(s.p10)}–${short(s.p90)}`)),
 el('dl.pills',dlItems([
 ['Rank stability',`#${r.rank_low}–#${r.rank_high}`,'',`10–90% rank across ${K.boot_draws} refits; model stability only`],
-[`Odds ≥ ${medCap} cap`,`${Math.round(s.peer_odds*100)}%`,'','Monotonic Platt odds if trading; never predicts launch'],
+[`Odds ≥ ${short(cal.peer_median_usd)} cap`,`${Math.round(s.peer_odds*100)}%`,'','Monotonic Platt odds if trading; never predicts launch'],
 ['Breaks even at',p.break_even?fmtD(p.break_even):'Points only',p.pays?'up':'','Smallest deposit whose 10% pro-rata share clears fees'],
 ])),
 r.flag&&el('p.warn',`${r.flag}: ${r.flag_reason}`),
@@ -185,36 +184,36 @@ function method(){
 const mRow=(n,m,hl,noRho)=>el(hl?'tr.hl':'tr',el('td',n),...[`${f2(m.miss_x)}×`,f3(m.mae),f3(m.rmse),f3(m.r2),noRho?'n/a':f3(m.spearman)].map(v=>el('td.r',v)));
 $('view-method').replaceChildren(
 el('h2','Plain-language guide'),
-el('p',`Implied value prices each pre-token protocol like the ${cal.comparables} live comparables here:`),
+el('p',`Implied value asks what each pre-token protocol would trade for if priced like the ${cal.comparables} live tokens here:`),
 el('dl.terms',dlItems([
-['Huber fit','Outlier-resistant log cap vs TVL fit (Huber IRLS, δ=1.345·MAD, L2).'],
-['LOO bands','Hides each live token once, refits on 87, and turns held-out misses into 50% & 80% bands.'],
-['Platt odds',`Monotonic L2 map into P(cap ≥ ${medCap} | trades); never predicts launch.`],
+['Huber fit','Outlier-resistant log cap vs TVL fit (Huber IRLS, δ=1.345·MAD, L2) downweighting extreme tokens.'],
+['LOO bands','Hides each live token once, refits on the rest, and turns held-out misses into 50% & 80% ranges.'],
+['Platt odds',`Monotonic L2 map of value into P(cap ≥ ${short(cal.peer_median_usd)} | trades); never predicts launch.`],
 ])),
 el('h2','Value model (radar-5)'),equation(),terms(),
-el('p',`Growth is a stated ±20% tanh tilt. Age (floor ${Math.round(cal.stats.min_age)}d; undated flag) lowers value over time. ${sparseCount}/${rows.length} sparse rows (<3 live) inherit sector.`),
+el('p',`Growth is a stated ±20% tanh tilt, not a fitted slope. Age (floor ${Math.round(cal.stats.min_age)}d; undated flag) lowers value over time. ${sparseCount}/${rows.length} sparse rows (<3 live) inherit sector.`),
 el('h2',`Out-of-sample checks (n = ${cal.comparables})`),
-el('p','All terms, factors, LOO bands & Platt curves refit inside each fold. Nested 8×5 CV gives ~3.0× miss (~3.1× R1 ensemble).'),
+el('p','All terms, factors, LOO bands & Platt curves refit inside each fold. Nested 8×5-fold CV gives ~3.0× miss (~3.1× R1 ensemble).'),
 el('table',el('thead',el('tr',['Model','Typical miss','MAE','RMSE','R²','Spearman'].map((t,i)=>el(i?'th.r':'th',t)))),
 el('tbody',mRow('Constant median cap (LOO)',cv.const_loo,0,1),mRow('Constant median cap (5×5 CV)',cv.const_5x5,0,1),mRow('Flat mcap / TVL (LOO)',cv.flat_loo),mRow('Huber + growth tilt (LOO)',cv.huber_loo,1),mRow('Huber + growth tilt (5×5 CV)',cv.huber_5x5,1))),
 el('h2','Uncertainty & peer odds (5×5 CV)'),
 el('table',el('tbody',[
 ['50% & 80% LOO bands',`${f1(cv.cov50*100)}% in 50% (${cal.band_low}×–${cal.band_high}×) · ${f1(cv.cov80*100)}% in 80% (${cal.band_p10}×–${cal.band_p90}×)`],
-['Top-quartile ranking',`${f1(cv.top_q_prec*100)}% beat med vs ${f1(cv.bot_q_prec*100)}% bottom-Q (${usd(cv.top_q_med_usd)} vs ${usd(cv.bot_q_med_usd)}, ${qSpread}×)`],
-['Rank stability (10–90%)',`${K.boot_draws} refits — model stability only; token noise widens #1 to ~5–130`],
-['Platt peer odds',`Brier ${f4(cv.brier)} vs ${f4(cv.brier_base)} · ECE ${f4(cv.ece)} · AUC ${f3(cv.auc)} CV (LOO 90% CI ${f2(cv.auc_ci[0])}–${f2(cv.auc_ci[1])})`],
+['Top-quartile ranking',`${f1(cv.top_q_prec*100)}% beat median vs ${f1(cv.bot_q_prec*100)}% bottom quartile (${usd(cv.top_q_med_usd)} vs ${usd(cv.bot_q_med_usd)} med cap, ${qSpread}× spread)`],
+['Rank stability (10–90%)',`${K.boot_draws} refits — model stability only; per-token noise widens #1 to ~5–130`],
+['Platt peer odds',`Brier ${f4(cv.brier)} vs ${f4(cv.brier_base)} base · ECE ${f4(cv.ece)} · AUC ${f3(cv.auc)} CV (LOO 90% CI ${f2(cv.auc_ci[0])}–${f2(cv.auc_ci[1])})`],
 ].map(kvRow))),
 el('h2','Break-even pro-rata farm planner'),
-el('p',`6–7 costed steps/row. At 10% pro-rata and cap min($1k, 0.1% TVL), halved <180d, fees test $50 steps from $100. Paying rows (${payingCount}/${rows.length}; ${watchPaying}/${N.watchlist} watchlist; med net +$${f2(medNet)}; ${lowPay}/${payingCount} clear fees at 50%-low) size for peak net in cap. Higher break-evens state exact capital (≤$50k) + $100 probe. Full deposit at risk; not advice.`),
+el('p',`6–7 costed steps/row. At 10% pro-rata (0.10×implied/TVL) and cap min($1k, 0.1% TVL), halved <180d, fees test $50 steps from $100. Paying rows (${payingCount}/${rows.length}; ${watchPaying}/${N.watchlist} watchlist; med net +$${f2(medNet)}; ${lowPay}/${payingCount} clear fees at 50%-low) size for peak net in cap. Higher break-evens state exact capital (≤$50k, or fees >10% yield) + $100 probe. Full deposit at risk; not advice.`),
 el('h2','Eligibility rules & snapshot limits'),
-el('p',`Generic snapshot fields only — zero hardcoded names. For ${N.watchlist}/${N.watchlist} watchlist coverage, ${N.flagged_watchlist} caveats stay ranked with badges (toggle "Clean only" to hide). Off-record tokens on unrelated chains remain a snapshot limit.`),
+el('p',`Generic snapshot fields only (mcap, gecko_id, symbol, category, chains, ticker syntax) — zero hardcoded names. For ${N.watchlist}/${N.watchlist} watchlist coverage, ${N.flagged_watchlist} flagged caveats stay ranked with badges (toggle "Clean only" to hide). Off-record tokens on unrelated chains remain a snapshot limit.`),
 el('table',el('tbody',[
 ['Snapshot protocols',N.protocols],
-['Live tokens (Token trades)',`−${N.live}`],
+['Live tokens on record (Token trades)',`−${N.live}`],
 ['Bridges, wrappers, CEXs, staking & versioned',`−${N.product}`],
 ['Same-family live token',`−${N.family}`],
 ['Pegged-asset ticker (e.g. thUSD, avUSD)',`−${N.pegged}`],
-['Chain-native module/subnet',`−${N.chain_native}`],
+['Chain-native module/subnet (matches chain)',`−${N.chain_native}`],
 [`Ranked (${N.clean} clean + ${N.flagged_watchlist} caveats; ${N.watchlist_covered}/${N.watchlist} watchlist, ${N.early} early, ${N.off_list} off-list)`,N.ranked],
 ].map(kvRow))),
 el('p',`Recomputed ${matched}/${rows.length} rows on load — exact match with board.json.`));
@@ -233,24 +232,11 @@ if($('q').value!==state.q)$('q').value=state.q;
 $('clean').checked=!!state.clean;$('watch').checked=!!state.watch;$('pays').checked=!!state.pays;$('list').value=state.watch?'watchlist':state.list;
 }
 
-const drawPicks=shown=>{
-const list=shown.length===rows.length
-?[['#1 implied value',rows[0]],['#1 clean watchlist',rows.find(r=>isW(r)&&r.eligible)],['Top net clean',rows.filter(r=>r.eligible&&r.listing!=='off-list'&&r.plan.pays).sort((a,b)=>b.plan.net-a.plan.net)[0]]]
-:[['Top value in view',shown[0]],['Top net in view',shown.filter(r=>r.plan.pays).sort((a,b)=>b.plan.net-a.plan.net)[0]]];
-const seen=new Set(),cards=list.filter(([,r])=>r&&!seen.has(r.slug)&&seen.add(r.slug));
-$('picks').hidden=state.tab!=='board'||!cards.length;
-if(cards.length)$('picks').replaceChildren(...cards.map(([lb,r])=>{
-const p=r.plan,s=r.s,tag=r.rank>1?`${lb} · #${r.rank}`:lb;
-return el(`button.pick${p.pays?'.pay':''}`,bt({click:()=>open(r.slug),mouseenter:()=>heat(r.slug),mouseleave:()=>heat('')}),
-el('div.pick-t',el('span.pick-e',tag),el('b',r.name),badges(r),el('strong.pick-v',usd(s.implied))),
-el('div.pick-s',el('span',`${usd(r.tvl_usd)} TVL · ${r.category}`),
-el(p.pays?'span.up':'span',p.pays?`Pays from ${fmtD(p.break_even)} · +$${f2(p.net)} net`:p.break_even?`BE ${fmtD(p.break_even)} (${r.tvl_usd>=5e8?'whale TVL':`> ${fmtD(p.limit)} cap`})`:'Points probe only')))}));
-};
 const draw=()=>{
 writeHash();
 qsa('[data-tab]').forEach(b=>b.dataset.tab===state.tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
 ['board','live','method'].forEach(t=>{$(`view-${t}`).hidden=t!==state.tab});
-$('filters').hidden=qs('.intro').hidden=state.tab==='method';
+$('filters').hidden=doc.querySelector('.intro').hidden=state.tab==='method';
 $('picks').hidden=state.tab!=='board';
 $('clean-label').hidden=$('watch-label').hidden=$('pays-label').hidden=$('list-label').hidden=state.tab!=='board';
 $('clear').disabled=!(state.q||state.category||state.chain||(state.tab==='board'&&(state.clean||state.watch||state.pays||state.list)));
@@ -260,16 +246,23 @@ const all=state.tab==='live'?D.live:rows,shown=all.filter(matches);
 $('count').textContent=shown.length===all.length?`All ${all.length} shown`:`${shown.length} of ${all.length} shown`;
 $(`${state.tab}-empty`).hidden=shown.length>0;
 if(state.tab==='live')drawTable($('live-table'),liveCols,shown,'mcap');
-else{drawPicks(shown);drawTable($('board-table'),boardCols,shown,'value',open);drawScope()}
+else{drawTable($('board-table'),boardCols,shown,'value',open);drawScope()}
 };
 
 const go=()=>{
 const live=state.tab==='live';
 $('title').textContent=live?'Protocols with a live token on record':`${N.ranked} pre-token protocols ranked by implied token value`;
 $('lede').textContent=live?`Kept off the ranking. The ${cal.comparables} non-product tokens with a market cap train the outlier-resistant (Huber) size curve and category factors.`
-:`${N.clean} clean + ${N.flagged_watchlist} watchlist caveats · Huber on ${cal.comparables} live tokens: ${missCut}% tighter (${f2(cv.huber_5x5.miss_x)}× vs ${f2(cv.const_5x5.miss_x)}× CV; ${f1(cv.top_q_prec*100)}% top-Q beat med).`;
+:`${N.clean} clean + ${N.flagged_watchlist} watchlist caveats · Huber on ${cal.comparables} live tokens: ${missCut}% tighter (${f2(cv.huber_5x5.miss_x)}× vs ${f2(cv.const_5x5.miss_x)}× CV; ${Math.round(cv.top_q_prec*100)}% top-Q beat med).`;
 draw();
 };
+
+const top=rows[0],bestPay=rows.find(r=>r.eligible&&r.plan.pays)||rows.find(r=>r.plan.pays);
+const pickCard=(label,r,pay)=>{const p=r.plan,s=r.s,rt=((s.implied*K.drop_share/r.tvl_usd)*100).toFixed(2);return el(`button.pick${pay?'.pay':''}`,{type:'button',click:()=>open(r.slug),mouseenter:()=>heat(r.slug),mouseleave:()=>heat('')},
+el('div.pick-t',el('span.pick-e',label),el('b',r.name),badges(r),el('strong.pick-v',usd(s.implied)),el('span.pick-r',`(${short(s.low)}–${short(s.high)})`)),
+el('div.pick-s',el('span',[`${usd(r.tvl_usd)} TVL`,r.category+(s.category>=1.15?` (${times(s.category)})`:''),r.change_7d!=null?`${pct(r.change_7d)} 7d`:''].filter(Boolean).join(' · ')),
+el(p.pays?'span.up':'span',p.pays?`Pays from ${fmtD(p.break_even)} · ${fmtD(p.capital)} plan (+$${f2(p.net)} net, ${p.hold_days}d)`:p.break_even?`Breaks even at ${fmtD(p.break_even)} (${rt}% pro-rata · ${r.tvl_usd>=5e8?'whale TVL':`above ${fmtD(p.limit)} cap`})`:'Points probe only (fees > 10% yield)')))};
+build($('picks'),[0,pickCard('#1 implied value',top,top.plan.pays),bestPay&&bestPay!==top&&pickCard(`Highest rank that pays · #${bestPay.rank}`,bestPay,1)]);
 
 $('stamp').textContent=`DefiLlama snapshot, ${new Date(`${D.as_of}T00:00:00Z`).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'})}`;
 $('n-board').textContent=N.ranked;$('n-live').textContent=N.live;
@@ -286,10 +279,11 @@ const setList=v=>{state.watch=v==='watchlist'?'1':'';state.list=state.watch?'':v
 qsa('[data-tab]').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;state.sort=state.dir='';go()});
 $('q').oninput=()=>{state.q=$('q').value;draw()};
 ['category','chain','list'].forEach(k=>{$(k).onchange=()=>{state[k]=$(k).value;if(k==='list')setList(state[k]);draw()}});
-['clean','pays'].forEach(k=>{$(k).onchange=()=>{state[k]=$(k).checked?'1':'';draw()}});
+$('clean').onchange=()=>{state.clean=$('clean').checked?'1':'';draw()};
 $('watch').onchange=()=>{setList($('watch').checked?'watchlist':'');draw()};
-$('clear').onclick=()=>{for(const k of ['q','category','chain','clean','watch','pays','list'])state[k]='';draw();$('q').focus()};
-qs('.skip').onclick=e=>{e.preventDefault();$('main').focus()};
+$('pays').onchange=()=>{state.pays=$('pays').checked?'1':'';draw()};
+$('clear').onclick=()=>{state.q=state.category=state.chain=state.clean=state.watch=state.pays=state.list='';draw();$('q').focus()};
+doc.querySelector('.skip').onclick=e=>{e.preventDefault();$('main').focus()};
 $('filters').onsubmit=e=>e.preventDefault();
 let drawn='';
 const fromHash=()=>{const before=drawn&&JSON.stringify({...state,p:''});readHash();if(before!==JSON.stringify({...state,p:''}))go();drawn='1';if(state.p)open(state.p);else{pushed=false;if(dialog.open)dialog.close()}};

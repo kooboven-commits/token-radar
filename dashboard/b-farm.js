@@ -39,13 +39,12 @@
   const served = (l) => MAIN.find((c) => l.includes(c));
   const pickChain = (cs) => (cheap(cs[0]) ? cs[0] : served(cs) || cs.find(cheap) || cs.find((c) => CHAINS[c]) || cs[0] || 'its main chain');
 
-  const fmt = (n) => `$${n.toLocaleString('en-US')}`;
   function buildAt(p, book, cap, info, note) {
     const { chain, net, where, tx, gas, young, hold, every, times, falling } = info;
     // Mature multi-chain protocols spread 20% to a second chain; young protocols run a withdrawal test instead (strictly 6 or 7 steps).
     const second = !young && p.chains.length >= 4 && cap >= 200 && served(p.chains.filter((c) => c !== chain && CHAINS[c] && CHAINS[c][2] === net[2]));
     const side = second ? Math.round((cap / 5) / 5) * 5 : 0, main = cap - side, there = second && chainLabel(second);
-    const fill = (s) => s.replace(/\{(\w+)\}/g, (_, k) => ({ n: p.name, c: where, cap: fmt(main), half: fmt(Math.round(main / 2)), gas }[k]));
+    const fill = (s) => s.replace(/\{(\w+)\}/g, (_, k) => ({ n: p.name, c: where, cap: `$${main}`, half: `$${Math.round(main / 2)}`, gas }[k]));
 
     const steps = [];
     const add = (title, text, fee, minutes, cost, time) => {
@@ -58,26 +57,26 @@
     const fundFee = (second ? 4 : 2) + tx;
     add('Fund',
       (falling ? `TVL fell ${Math.abs(p.change_7d).toFixed(1)}% this week; wait 7 days without another drop, then set up` : 'Set up') +
-      ` a separate ${net[2] === where ? where : `${net[2]} wallet on ${where}`}${net[2] === where ? ' wallet' : ''} with ${fmt(main)} of ${book.asset} plus $${buffer} of ${gas}${net[0] === 'gas coin' ? '' : ' for gas'}.` +
-      (second ? ` On ${there}, send ${fmt(side)} and $2 of ${CHAINS[second][0]}.` : '') +
+      ` a separate ${net[2] === where ? where : `${net[2]} wallet on ${where}`}${net[2] === where ? ' wallet' : ''} with $${main} of ${book.asset} plus $${buffer} of ${gas} for gas.` +
+      (second ? ` On ${there}, send $${side} and $2 of ${CHAINS[second][0]}.` : '') +
       (note ? ` ${note}` : '') +
       (chain !== p.chains[0] && p.chains.length ? ` Picked over ${chainLabel(p.chains[0])} for lower fees.` : ''),
       fundFee, second ? 20 : 15, `${spend(fundFee)} in withdrawal and network fees`);
 
     if (young) add('Test', `Deposit $20 into ${p.name} and withdraw immediately. Only ${p.age_days} days on record, so prove exits work first.`, 2 * tx, 10);
     const openFee = 2 * tx + main * book.fee, extendFee = 2 * tx + (main / 2) * book.fee;
-    add('Open', fill(book.open), openFee, book.min[1], `${fmt(main)} of capital, plus ${spend(openFee)} in fees`);
+    add('Open', fill(book.open), openFee, book.min[1], `$${main} of capital, plus ${spend(openFee)} in fees`);
     add('Extend', fill(book.extend), extendFee, book.min[2], `${spend(extendFee)} in fees, from the same capital`);
     if (second) {
       const sideFee = 2 * CHAINS[second][1] + side * book.fee;
-      add('Spread', `${p.name} spans ${p.chains.length} chains. Open the same position on ${there} with ${fmt(side)} so activity covers both.`, sideFee, book.min[1], `${fmt(side)} of capital, plus ${spend(sideFee)} in fees`);
+      add('Spread', `${p.name} spans ${p.chains.length} chains. Open the same position on ${there} with $${side} so activity covers both.`, sideFee, book.min[1], `$${side} of capital, plus ${spend(sideFee)} in fees`);
     }
     const each = whole(tx * 2 + 20 * book.fee), exitFee = 2 * tx + cap * book.fee;
     add('Repeat', (times === 1 ? `Once, about ${every} days in: ` : `Every ${every} days, ${times} times: `) +
       fill(book.repeat).replace(/^[A-Z](?![A-Z])/, (c) => c.toLowerCase()), each * times, book.min[3] * times,
       times === 1 ? spend(each) : `${spend(each)} each, ${spend(each * times)} total`,
       `${book.min[3]} min${times === 1 ? '' : ` each, ${book.min[3] * times} min total`}`);
-    add('Leave', `After ${hold} days, or at once if TVL drops under ${money(p.tvl_usd * 0.7)} (30% under snapshot), ${fill(book.leave)}${second ? ` (repeat on ${there})` : ''}. Full deposit carries smart-contract and exit risk; claim only via official ${p.name} docs.`, exitFee, 15);
+    add('Leave', `After ${hold} days, or at once if TVL drops under ${money(p.tvl_usd * 0.7)} (30% under snapshot), ${fill(book.leave)}${second ? ` on ${where} and ${there}` : ''}. Full deposit carries smart-contract and exit risk; claim only via official ${p.name} docs.`, exitFee, 15);
 
     const fees = Math.ceil(steps.reduce((s, t) => s + t.fee, 0));
     const minutes = steps.reduce((s, t) => s + t.minutes, 0);
@@ -87,7 +86,7 @@
   function plan(p, playbooks, sc) {
     const book = playbooks.find((b) => new RegExp(b.on, 'i').test(p.category || ''));
     const chain = pickChain(p.chains), net = CHAINS[chain] || OTHER, where = chainLabel(chain);
-    const tx = net[1], gas = net[0] === 'gas coin' ? `${where} native gas` : net[0];
+    const tx = net[1], gas = net[0] === 'gas coin' ? `the ${where} gas coin` : net[0];
     const young = p.age_days !== null && p.age_days < 180, dated = p.age_days !== null;
     const hold = !dated ? 60 : young ? 90 : p.age_days < 365 ? 60 : 45;
     const every = tx >= 1 ? 30 : p.tvl_usd < 2e7 || young ? 7 : 14;
@@ -104,6 +103,7 @@
     const cap = pays ? paying.reduce((best, c) => (rate * c - feesOf(c) > rate * best - feesOf(best) ? c : best), paying[0]) : MIN_CAP;
     const breakEven = pays ? paying[0] : (BE_GRID.find((c) => rate * c >= feesOf(c)) || null);
 
+    const fmt = (n) => `$${n.toLocaleString('en-US')}`;
     const note = pays
       ? `Breaks even at ${fmt(breakEven)} under the 10% scenario; sized to ${fmt(cap)} (cap ${fmt(limit)}${young ? ', halved <180d' : ''}).`
       : breakEven
