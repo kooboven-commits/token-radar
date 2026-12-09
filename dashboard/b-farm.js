@@ -4,16 +4,13 @@
 //   rate  = 0.10 * implied_value / TVL
 //   limit = min($1,000, 0.1% of TVL), halved when listed under 180 days
 //   Evaluate real step fees at $100, $150, ... up to limit:
-//   - If at least one size clears fees (rate * size >= fees), pick the first paying size >= 2x break-even
-//     (else the largest paying size under limit). By construction, no paying plan loses on the 10% scenario.
+//   - If at least one size clears fees (rate * size >= fees), pick the size inside limit that maximizes net
+//     profit after fees (preferring smaller capital on ties). No paying plan loses on the 10% scenario.
 //   - Otherwise report exact break-even capital (up to $50k, or note when proportional fees exceed the 10%
 //     pro-rata rate) and emit a $100 starter probe plan with honest negative net on the $100 probe.
 //
-// Example category playbook fed from data.js (lib/playbooks.ts; 23 category rules, never protocol names):
-//   { on: 'rwa', asset: 'USDC', fee: 0.002, min: [30, 15, 10, 5],
-//     check: 'Read who may hold {n} assets: KYC, ticket size, custodian, redemption terms; stop free if ineligible.',
-//     open: 'Buy {cap} of the main {n} asset on {c}.', extend: 'Use once outside {n} as collateral or LP on {c}.',
-//     repeat: 'Record published NAV and reinvest any payout.', leave: 'redeem with issuer or sell if discount < fee' }
+// Category playbooks come from data.js (lib/playbooks.ts: 23 category rules, never protocol names),
+// each defining { on, asset, fee, min:[check,open,extend,repeat], check, open, extend, repeat, leave }.
 ((root) => {
   'use strict';
 
@@ -103,7 +100,7 @@
     const inLim = SIZES.filter((c) => c <= limit);
     const paying = inLim.filter((c) => rate * c >= feesOf(c));
     const pays = paying.length > 0;
-    const cap = pays ? (paying.find((c) => c >= 2 * paying[0]) || paying[paying.length - 1]) : MIN_CAP;
+    const cap = pays ? paying.reduce((best, c) => (rate * c - feesOf(c) > rate * best - feesOf(best) ? c : best), paying[0]) : MIN_CAP;
     const breakEven = pays ? paying[0] : (BE_GRID.find((c) => rate * c >= feesOf(c)) || null);
 
     const fmt = (n) => `$${n.toLocaleString('en-US')}`;
@@ -115,7 +112,7 @@
     const built = buildAt(p, book, cap, info, note);
     const netUsd = Math.round((rate * cap - built.fees) * 100) / 100;
     const why = pays
-      ? `At ${(rate * 100).toFixed(2)}% pro-rata yield (10% of implied value / TVL), fees clear at ${fmt(breakEven)}; sized to ${fmt(cap)}${cap === limit ? ' (at retail cap)' : ' (2× break-even target)'} under the ${fmt(limit)} limit${young ? ' (halved because listed <180d)' : ''}.`
+      ? `At ${(rate * 100).toFixed(2)}% pro-rata yield (10% of implied value / TVL), fees clear at ${fmt(breakEven)}; sized to ${fmt(cap)} (${cap === limit ? 'full' : 'peak-net inside'} ${fmt(limit)} cap${young ? ', halved <180d' : ''}) for peak net after fees.`
       : breakEven
         ? `At ${(rate * 100).toFixed(2)}% pro-rata yield (10% of implied value / TVL), clearing fees takes ${fmt(breakEven)} — above the ${fmt(limit)} retail cap${young ? ' (halved <180d)' : ''}. Steps below use a ${fmt(MIN_CAP)} starter probe (est. −$${Math.abs(netUsd).toFixed(2)} net); scale to ≥${fmt(breakEven)} only if comfortable risking more capital.`
         : `At ${(rate * 100).toFixed(2)}% pro-rata yield, proportional plan fees exceed the 10% pro-rata rate at any deposit size. Steps below use a ${fmt(MIN_CAP)} starter probe (est. −$${Math.abs(netUsd).toFixed(2)} net) — only worthwhile if rewards weight activity or points beyond pro-rata TVL.`;

@@ -20,7 +20,8 @@
 <label class="grow">Search<input type="search" id="q" placeholder="Name, category or chain" autocomplete="off"></label>
 <label>Category<select id="category"></select></label>
 <label>Chain<select id="chain"></select></label>
-<label id="list-label">Status<select id="list"><option value="">Any status</option><option value="clean">Clean pre-token</option><option value="watchlist">On the watchlist</option><option value="early">Below its floor</option><option value="off-list">Has a parent</option></select></label>
+<label id="list-label">Status<select id="list"><option value="">Any status</option><option value="watchlist">On the watchlist</option><option value="early">Below its floor</option><option value="off-list">Has a parent</option></select></label>
+<label class="switch" id="clean-label"><input type="checkbox" id="clean"><i aria-hidden="true"></i>Clean only</label>
 <label class="switch" id="watch-label"><input type="checkbox" id="watch"><i aria-hidden="true"></i>Watchlist only</label>
 <label class="switch" id="pays-label"><input type="checkbox" id="pays"><i aria-hidden="true"></i>Pays under cap</label>
 <button type="button" class="plain" id="clear">Clear filters</button>

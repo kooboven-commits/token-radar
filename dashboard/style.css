@@ -23,9 +23,9 @@ main{max-width:1440px;margin:0 auto;padding:14px 32px 24px}
 .pick-v{margin-left:auto;font-size:16px;color:var(--a)}.pick-s{justify-content:space-between;margin-top:3px}
 .stats{gap:26px;flex:none}.stats div,.totals div{display:flex;flex-direction:column-reverse}
 .stats dt,.filters label,.key,.terms div,.pick-r,.pick-s{font-size:12px}.stats dd{font:600 24px/1.2 var(--f);letter-spacing:-.015em}.stats dd.hi{color:var(--a)}
-.filters{align-items:flex-end;gap:10px;margin:12px 0 10px}.filters label{display:grid;gap:4px}.filters .grow{flex:0 1 220px}
+.filters{align-items:flex-end;gap:10px;margin:12px 0 10px}.filters label{display:grid;gap:4px}.filters .grow{flex:0 1 192px}
 .filters input,.filters select,.plain{height:34px;border:1px solid var(--ls);border-radius:6px}
-.filters input,.filters select{width:100%;padding:0 10px;background:var(--c);font-size:13.5px}.filters select{width:154px}.filters ::placeholder{color:var(--m);opacity:1}
+.filters input,.filters select{width:100%;padding:0 10px;background:var(--c);font-size:13.5px}.filters select{width:142px}.filters ::placeholder{color:var(--m);opacity:1}
 .filters .switch{align-items:center;gap:7px;height:34px;padding:0 3px;color:var(--i);font-size:13px;cursor:pointer;white-space:nowrap}
 .switch input{position:absolute;opacity:0;width:0;height:0}.switch i{width:32px;height:18px;border-radius:9px;background:var(--ls);position:relative;flex:none}
 .switch i::after{content:"";position:absolute;left:3px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--i)}
@@ -41,7 +41,7 @@ thead button{width:100%;height:36px;padding:0 10px;border:0;background:none;text
 th[aria-sort] button::after{content:"\2193";margin-left:4px;color:var(--a)}th[aria-sort=ascending] button::after{content:"\2191"}
 .table-card td{height:48px;padding:4px 10px;border-bottom:1px solid var(--l);white-space:nowrap;font-size:13.5px}
 .table-card tbody tr:last-child td,.mini tr:last-child td{border-bottom:0}
-#board-table tbody tr{cursor:pointer}#board-table tbody tr:hover,#board-table tbody tr.hot{background:var(--r)}
+#board-table tbody tr{cursor:pointer}#board-table tbody tr:hover,#board-table tbody tr.hot{background:var(--r)}tr.flagged .who button,tr.flagged .value b,tr.flagged .track i{opacity:.72}
 .rank{width:52px;font-weight:600}.who{white-space:normal!important;line-height:1.3}.who button{padding:0;border:0;background:none;font-weight:600;text-align:left}.who b,.steps b,.terms dt,.value b,.equation b,.cv-strip dd,.pills dd,.totals dd,.pick-t b,.pick-v,.pick-e{font-weight:600}
 .who small,.sub,.build small,.check,.totals dt,.steps span,.build thead th{font-size:11.5px}.who small,.sub,.build small{display:block;line-height:1.3;font-weight:400}.who .dot{margin-left:6px;vertical-align:1px}
 .tag{margin-left:6px;padding:1px 5px;border:1px solid var(--ls);border-radius:4px;color:var(--s);font-size:11px;white-space:nowrap;font-weight:400}
