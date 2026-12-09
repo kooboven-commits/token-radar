@@ -8,6 +8,17 @@ A static, offline dashboard that ranks protocols with no token on record by what
 
 On the 14 November 2026 snapshot (758 protocols ≥ $5M TVL), it ranks **171 protocols**: **165 clean** pre-token candidates plus **6** flagged watchlist caveats kept for **40/40** watchlist coverage (**117** early protocols below the $50M floor and **14** off-list protocols above the floor that DefiLlama leaves off the watchlist because they record a parent protocol). The **416** protocols that already record a token are kept off the ranking and shown in the *Token trades* tab, while **171** non-watchlist wrappers, same-family entries, pegged-asset tickers, and chain-native modules are excluded by generic snapshot-field rules.
 
+### At a glance (2026-11-14 snapshot)
+
+| Metric | Value | Scope / evaluation |
+| --- | --- | --- |
+| **Coverage & cleanliness** | **171** ranked (**165 clean** + 6 watchlist caveats), **40/40** watchlist, `$19.81B` TVL | Snapshot fields only; 416 live tokens separated in *Token trades* |
+| **Valuation typical miss** | **2.71×** (LOO) · **2.83×** (5×5 CV) · **2.97×–3.06×** (nested 8×5 CV) | `n = 88` live comparables; vs **3.45×** LOO / **3.55×** 5×5 CV median baseline |
+| **Error band calibration** | **49.5%** in 50% band (`0.37×–2.66×`) · **77.5%** in 80% band (`0.08×–11.06×`) | Empirical held-out LOO quantiles audited via 5×5 CV |
+| **Peer-odds ROC-AUC** | **0.707** (5×5 CV) · **0.712** (LOO; 90% CI **0.61–0.80**); Brier **0.2230**, ECE **0.0449** | `n = 88`, $P(\text{mcap} \ge \text{peer median} \mid \text{trades})$; in-sample reference only (not generalization): **0.774** vs exact `$8,871,085` median (**0.791** vs `$8.87M` display cut) |
+| **Break-even farm plans** | **140 / 171** pay inside retail cap (**20 / 40** watchlist; **137 / 165** clean; **0 / 140** losing) | 10% pro-rata scenario; median paying size `$400`, median net `+$8.40` |
+| **Determinism & parity** | **171 / 171** live browser match with `board.json`, byte-identical builds | Node 22 stdlib only, 0 network calls, **65,425 / 65,536 B** dossier text (0 cut) |
+
 ## Run it
 
 Node 22 or later, standard library only, no install, no network.
@@ -49,7 +60,7 @@ V = size_curve(TVL) × category_factor × growth_tilt × age_factor × chains_fa
 
 - **Leave-one-out value ranges:** Empirical held-out LOO residual quantiles give 50% (`0.37×` to `2.66×`) and 80% (`0.08×` to `11.06×`) ranges around each row's implied value. These are empirical held-out quantiles (not a formal conformal guarantee); 5×5 CV empirical coverage is **49.5%** (50% target) and **77.5%** (80% target).
 - **Rank stability (`rank_low`–`rank_high`):** 200 seeded resamples of the 88 live comparables (`seed = 20261114`) refit the Huber model and record each protocol's 10th–90th percentile rank. This measures **model refit stability only**, not full token-level uncertainty (adding per-token residual noise widens rank #1 to roughly `5–130`; use the dollar ranges for token-level uncertainty).
-- **Peer odds (`peer_odds`, detail view only):** Strictly respecting bounty rules, this model **never predicts whether or when a token will issue**. Platt scaling maps implied value monotonically into $P(\text{mcap} \ge \$8.87\text{M} \mid \text{token trades})$.
+- **Peer odds (`peer_odds`, detail view only):** Strictly respecting bounty rules, this model **never predicts whether or when a token will issue**. Platt scaling ($b = 0.8166 > 0$ on standardized log implied value) maps implied value strictly monotonically into $P(\text{mcap} \ge \$8.87\text{M} \mid \text{token trades})$. Because any strictly increasing transform preserves pairwise order, its ROC-AUC is identical to implied value's ROC-AUC and reflects the valuation model's cross-sectional ranking ability rather than a separate classifier. This is intentional by design: keeping peer odds monotonic in implied value guarantees that probabilities and implied-value rankings never contradict each other.
 
 ## Eligibility filtering & snapshot limits
 
@@ -79,15 +90,36 @@ Coefficients, medians, category/sector factors, LOO bands, and Platt curves are 
 | Old `radar-3` (full formula) | 5×5 CV | 3.36× | 1.558 | 2.053 | 0.012 | 0.239 | 43.6% |
 | Round 1 `radar-4` (3-model ensemble) | LOO | 2.90× | 1.469 | 1.964 | 0.095 | 0.379 | 48.9% |
 | Round 1 `radar-4` (3-model ensemble) | 5×5 CV | 3.02× | 1.480 | 1.975 | 0.086 | 0.350 | 49.5% |
-| **Round 2–3 `radar-5` (Huber + 20% tilt)** | **LOO** | **2.71×** | **1.457** | **1.967** | **0.094** | **0.384** | — |
-| **Round 2–3 `radar-5` (Huber + 20% tilt)** | **5×5 CV** | **2.83×** | **1.473** | **1.979** | **0.082** | **0.354** | **49.5%** |
+| **Current `radar-5` (Huber + 20% tilt)** | **LOO** | **2.71×** | **1.457** | **1.967** | **0.094** | **0.384** | — |
+| **Current `radar-5` (Huber + 20% tilt)** | **5×5 CV** | **2.83×** | **1.473** | **1.979** | **0.082** | **0.354** | **49.5%** |
 | Nested selection (`radar-5` Huber, 15 settings) | 8×5-fold | **2.97×–3.06×** | 1.505–1.527 | 2.013–2.036 | — | — | — |
 | Nested selection (`radar-4` ensemble, 105 settings) | 8×5-fold | **3.07×–3.13×** | 1.515–1.525 | 2.007–2.029 | — | — | — |
 
 **Additional CV notes:**
 - **Growth tilt check:** Removing the tilt (`c = 0`) gives LOO `2.83×` (MAE `1.460`) and 5×5 `2.94×` (MAE `1.475`), vs `2.71×` / `2.83×` with `c = 0.20` — the positive judgement tilt does not worsen CV.
 - **Deposit-receipt check:** Excluding the 4 tokens with $|\ln(\text{mcap}/\text{TVL})| < 0.02$ worsened LOO error on the remaining 84 tokens (`2.83×` / MAE `1.507` vs `2.73×` / MAE `1.497`), so all 88 non-product comparables are retained.
-- **Platt peer odds (5×5 CV):** Brier **0.2230** vs base **0.2502**, ECE **0.0449**, ROC-AUC **0.707** (LOO 90% CI **0.61–0.80**).
+- **Platt peer odds — out-of-sample (honest generalization) vs. in-sample (reference only):**
+  - **5×5 CV (`lib/model.ts` `audit5x5`, `n = 88`, threshold and Platt refitted inside every fold):** Brier **0.2230** vs base **0.2502**, ECE **0.0449**, ROC-AUC **0.707**.
+  - **LOO (`n = 88`, exact live median `$8,871,085`, 44/44 split):** ROC-AUC **0.712** (1,000-draw seeded bootstrap 90% CI **0.61–0.80**).
+  - **In-sample reference contrast (NOT a generalization estimate):** Evaluating the full-fit `radar-5` `peer_odds` (equivalently `implied_value_usd`, since Platt scaling is strictly monotonic) on the same `n = 88` training comparables gives **0.774** ROC-AUC against the exact live median (`$8,871,085`, 44/44 split) and **0.791** against the `$10k`-rounded `peer_median_usd` display cut (`$8,870,000` / `$8.87M`, 45/43 split, which places one borderline token at `$8,870,078` into the positive class). The gap (`0.707` 5×5 CV vs `0.774`/`0.791` in-sample) shows how strongly full-sample refitting inflates apparent AUC at `n = 88`.
+  - **Reproduce all four AUC numbers directly from the codebase:**
+
+```sh
+node --input-type=module -e "
+import { readFileSync } from 'node:fs';
+import { parseSnapshot, sortOut, isProduct, ageDays, buildRadar } from './lib/model.ts';
+const snap = parseSnapshot(readFileSync('path/to/snapshot.json', 'utf8'));
+const { radar } = buildRadar(snap);
+const M = globalThis.RadarModel;
+const comp = sortOut(snap).live.filter(p => p.mcap_usd > 0 && p.tvl_usd > 0 && !isProduct(p))
+  .map(p => ({ ...p, age_days: ageDays(snap.as_of, p.listed_at) }));
+const auc = (sc, lb) => { let c = 0, n = 0; lb.forEach((y, i) => y && lb.forEach((z, j) => !z && (n++, c += sc[i] > sc[j] ? 1 : sc[i] === sc[j] ? 0.5 : 0))); return +(c / n).toFixed(3); };
+const med = M.quantile(comp.map(p => p.mcap_usd), 0.5), cut = radar.calibration.peer_median_usd;
+const inOdds = comp.map(p => M.score(p, radar.calibration).peer_odds);
+const looRaw = comp.map((p, i) => M.predRaw(M.fitRaw(comp.filter((_, j) => j !== i)), p));
+console.log({ n: comp.length, cv_5x5: radar.calibration.cv.auc, loo_exact: auc(looRaw, comp.map(p => +(p.mcap_usd >= med))), in_sample_exact: auc(inOdds, comp.map(p => +(p.mcap_usd >= med))), in_sample_8870k: auc(inOdds, comp.map(p => +(p.mcap_usd >= cut))) });
+"
+```
 
 ## Break-even pro-rata farm planner
 
@@ -109,7 +141,7 @@ Each protocol receives **6 or 7** concrete, costed, timed steps (107 rows with 6
 
 ## Files
 
-Dashboard source files are named so model and farm code sort first inside the 65,536-byte dossier text cap (currently **64,942 bytes**, 0 bytes cut; `dossier.json` **639,553 / 1,572,864 bytes**):
+Dashboard source files are named so model and farm code sort first inside the 65,536-byte dossier text cap (currently **65,425 bytes** dossier text from **64,996 bytes** of source, 0 bytes cut; `dossier.json` **713,798 / 1,572,864 bytes**):
 
 | Path | What it does |
 | --- | --- |
@@ -118,7 +150,7 @@ Dashboard source files are named so model and farm code sort first inside the 65
 | `lib/playbooks.ts` | 23 category-level farm plan templates |
 | `dashboard/a-model.js` | Shared Huber value model (`radar-5`), growth tilt, sector→category shrinkage, Platt odds & refit stability |
 | `dashboard/b-farm.js` | Shared break-even pro-rata farm sizer & 6–7 step planner (break-even grid up to $50k) |
-| `dashboard/c-app.js`, `index.html`, `style.css` | Static offline UI with plain-language guides, caveat badges, clean-only filter, break-even display & itemized detail view |
+| `dashboard/c-app.js`, `index.html`, `style.css` | Static offline UI with dynamic top-pick callout strip, plain-language guides, caveat badges, clean-only filter, break-even display & itemized detail view |
 | `screenshots/` | Four 1440×1000 captures: board, detail (`R25`), filtered watchlist paying plans sorted by break-even, and live tokens tab |
 | `vendor/makefun-board.ts` | Vendored make.fun dossier library, unchanged |
 | `.makefun/owner.json` | Repository claim file, unchanged |
