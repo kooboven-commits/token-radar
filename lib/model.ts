@@ -207,6 +207,7 @@ export interface RadarData {
     pegged: number;
     chain_native: number;
     flagged_watchlist: number;
+    flagged: number;
     clean: number;
     ranked: number;
     watchlist: number;
@@ -441,6 +442,7 @@ export function sortOut(snapshot: Snapshot): {
       if (peg !== null) { pegged++; continue; }
       if (nativeChain !== null) { chain_native++; continue; }
     }
+    const listing: Listing = watched ? 'watchlist' : p.tvl_usd < snapshot.floor_usd ? 'early' : 'off-list';
     let flag: string | null = null;
     let flag_reason: string | null = null;
     if (token !== null) {
@@ -455,11 +457,14 @@ export function sortOut(snapshot: Snapshot): {
     } else if (prod) {
       flag = 'Asset wrapper';
       flag_reason = `Categorised as ${p.category ?? 'product/wrapper'} rather than a standalone pre-token protocol; kept only for 40/40 watchlist coverage.`;
+    } else if (listing === 'off-list') {
+      flag = 'Has a parent';
+      flag_reason = `TVL is above the watchlist floor but off DefiLlama's watchlist because it records a parent protocol; value may accrue to the parent.`;
     }
     candidates.push({
       slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd,
       change_7d: p.change_7d, listed_at: p.listed_at, age_days: ageDays(snapshot.as_of, p.listed_at),
-      listing: watched ? 'watchlist' : p.tvl_usd < snapshot.floor_usd ? 'early' : 'off-list',
+      listing,
       family: token,
       eligible: flag === null,
       flag,
@@ -530,7 +535,8 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     });
 
   const on = (listing: Listing): number => board.filter((r) => r.listing === listing).length;
-  const flaggedWatchlist = board.filter((r) => !r.eligible).length;
+  const flaggedWatchlist = board.filter((r) => r.listing === 'watchlist' && !r.eligible).length;
+  const flagged = board.filter((r) => !r.eligible).length;
   const radar: RadarData = {
     as_of: snapshot.as_of,
     source: snapshot.source,
@@ -538,7 +544,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     calibration,
     counts: {
       protocols: snapshot.protocols.length, live: live.length, product, family, pegged, chain_native,
-      flagged_watchlist: flaggedWatchlist, clean: board.length - flaggedWatchlist, ranked: board.length,
+      flagged_watchlist: flaggedWatchlist, flagged, clean: board.length - flagged, ranked: board.length,
       watchlist: snapshot.watchlist.length, watchlist_covered: on('watchlist'), early: on('early'), off_list: on('off-list'),
     },
     playbooks: PLAYBOOKS,
