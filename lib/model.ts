@@ -78,6 +78,10 @@ export interface Calibration {
     ece: number;
     auc: number;
     auc_ci: [number, number];
+    top_q_prec: number;
+    bot_q_prec: number;
+    top_q_med_usd: number;
+    bot_q_med_usd: number;
   };
 }
 
@@ -276,15 +280,17 @@ function audit5x5(live: Comparable[], oofPred: number[], yAll: number[]) {
   const { K, fitRaw, predRaw, fitPlatt, evalPlatt, quantile, rng32, mean, round } = RadarModel;
   const zero = { med_abs: 0, miss_x: 1, mae: 0, rmse: 0, r2: 0, spearman: 0 };
   if (live.length < 10) {
-    return { const_5x5: zero, huber_5x5: zero, cov50: 0.5, cov80: 0.8, brier: 0.25, brier_base: 0.25, ece: 0, auc: 0.5, auc_ci: [0.5, 0.5] as [number, number] };
+    return { const_5x5: zero, huber_5x5: zero, cov50: 0.5, cov80: 0.8, brier: 0.25, brier_base: 0.25, ece: 0, auc: 0.5, auc_ci: [0.5, 0.5] as [number, number], top_q_prec: 0.5, bot_q_prec: 0.5, top_q_med_usd: 0, bot_q_med_usd: 0 };
   }
   const kAct: number[] = [], kPred: number[] = [], kConst: number[] = [], oddsAll: number[] = [], lblAll: number[] = [];
-  let cov50 = 0, cov80 = 0, brier = 0, brierBase = 0;
+  const topQCaps: number[] = [], botQCaps: number[] = [];
+  let cov50 = 0, cov80 = 0, brier = 0, brierBase = 0, topQHits = 0, botQHits = 0, qTot = 0;
   for (let rep = 0; rep < 5; rep++) {
     const r = rng32(K.boot_seed + rep * 997), idx = live.map((_, j) => j);
     for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [idx[i], idx[j]] = [idx[j]!, idx[i]!]; }
     const folds: number[][] = Array.from({ length: 5 }, () => []);
     idx.forEach((v, pos) => folds[pos % 5]!.push(v));
+    const repRows: { pr: number; lbl: number; mcap: number }[] = [];
     for (let f = 0; f < 5; f++) {
       const teSet = new Set(folds[f]);
       const trF = live.filter((_, j) => !teSet.has(j)), teF = folds[f]!.map((j) => live[j]!);
@@ -301,11 +307,17 @@ function audit5x5(live: Comparable[], oofPred: number[], yAll: number[]) {
         const pr = predRaw(mF, p), yl = Math.log(p.mcap_usd), lbl = p.mcap_usd >= medM ? 1 : 0;
         const prob = evalPlatt(plF, pr);
         kAct.push(yl); kPred.push(pr); kConst.push(medLog); oddsAll.push(prob); lblAll.push(lbl);
+        repRows.push({ pr, lbl, mcap: p.mcap_usd });
         if (yl >= pr + q25 && yl <= pr + q75) cov50++;
         if (yl >= pr + q10 && yl <= pr + q90) cov80++;
         brier += (prob - lbl) ** 2; brierBase += (base - lbl) ** 2;
       });
     }
+    repRows.sort((a, b) => b.pr - a.pr);
+    const qN = Math.max(1, Math.floor(repRows.length / 4));
+    qTot += qN;
+    repRows.slice(0, qN).forEach((o) => { topQHits += o.lbl; topQCaps.push(o.mcap); });
+    repRows.slice(-qN).forEach((o) => { botQHits += o.lbl; botQCaps.push(o.mcap); });
   }
   const paired = oddsAll.map((p, i) => ({ p, y: lblAll[i]! })).sort((a, b) => a.p - b.p);
   let ece = 0;
@@ -330,6 +342,10 @@ function audit5x5(live: Comparable[], oofPred: number[], yAll: number[]) {
     ece: round(ece, 4),
     auc: round(rocAuc(oddsAll, lblAll), 3),
     auc_ci: [round(quantile(bootAuc, 0.05), 2), round(quantile(bootAuc, 0.95), 2)] as [number, number],
+    top_q_prec: round(qTot ? topQHits / qTot : 0.5, 3),
+    bot_q_prec: round(qTot ? botQHits / qTot : 0.5, 3),
+    top_q_med_usd: Math.round(quantile(topQCaps, 0.5)),
+    bot_q_med_usd: Math.round(quantile(botQCaps, 0.5)),
   };
 }
 
