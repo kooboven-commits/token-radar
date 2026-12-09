@@ -13,12 +13,12 @@ On the 14 November 2026 snapshot (758 protocols ≥ $5M TVL), it ranks **171 pro
 | Metric | Value | Scope / evaluation |
 | --- | --- | --- |
 | **Coverage & cleanliness** | **171** ranked (**165 clean** + 6 watchlist caveats), **40/40** watchlist, `$19.81B` TVL | Snapshot fields only; 416 live tokens separated in *Token trades*; one-click **Clean only** switch (`#clean=1`) |
-| **Valuation typical miss** | **2.71×** (LOO, **−21.4%**) · **2.83×** (5×5 CV, **−20.3%**) · **2.97×–3.06×** (nested 8×5 CV) | `n = 88` live comparables; vs **3.45×** LOO / **3.55×** 5×5 CV median baseline (**4.90×** flat cap/TVL, **−44.7%**) |
+| **Valuation typical miss** | **2.71×** (LOO, **−21.6%**) · **2.83×** (5×5 CV, **−20.4%**) · **2.97×–3.06×** (nested 8×5 CV) | `n = 88` live comparables; vs **3.45×** LOO / **3.55×** 5×5 CV median baseline (**4.90×** flat cap/TVL, **−44.7%**) |
 | **Out-of-fold ranking** | **72.7%** top-quartile beat live median vs **20.9%** bottom quartile (**6.6×** cap spread) | 5×5 CV (`80/110` vs `23/110`, median actual cap `$21.8M` vs `$3.3M`); LOO **72.7%** vs **18.2%** (`$21.4M` vs `$2.4M`, **8.8×**) |
 | **Error band calibration** | **49.5%** in 50% band (`0.37×–2.66×`) · **77.5%** in 80% band (`0.08×–11.06×`) | Empirical held-out LOO quantiles audited via 5×5 CV |
 | **Peer-odds ROC-AUC** | **0.707** (5×5 CV) · **0.712** (LOO; 90% CI **0.61–0.80**); Brier **0.2230**, ECE **0.0449** | `n = 88`, $P(\text{mcap} \ge \text{peer median} \mid \text{trades})$; in-sample reference only (not generalization): **0.774** vs exact `$8,871,085` median (**0.791** vs `$8.87M` display cut) |
 | **Break-even farm plans** | **140 / 171** pay inside retail cap (**20 / 40** watchlist; **17** clean watchlist; **137 / 165** clean; **0 / 140** losing) | 10% pro-rata scenario, peak-net sizing in cap; median paying size `$1,000`, median net `+$24.02` (`88 / 140` still clear fees at 50%-low) |
-| **Determinism & parity** | **171 / 171** live browser match with `board.json`, byte-identical builds | Node 22 stdlib only, 0 network calls, **65,393 / 65,536 B** dossier text (0 cut) |
+| **Determinism & parity** | **171 / 171** live browser match with `board.json`, byte-identical builds | Node 22 stdlib only, 0 network calls, **65,446 / 65,536 B** dossier text (0 cut) |
 
 ## Run it
 
@@ -142,7 +142,7 @@ Each protocol receives **6 or 7** concrete, costed, timed steps (107 rows with 6
 
 ## Files
 
-Dashboard source files are named so model and farm code sort first inside the 65,536-byte dossier text cap (currently **65,393 bytes** dossier text from **64,964 bytes** of source, 0 bytes cut; `dossier.json` **650,784 / 1,572,864 bytes**):
+Dashboard source files are named so model and farm code sort first inside the 65,536-byte dossier text cap (currently **65,446 bytes** dossier text from **65,017 bytes** of source, 0 bytes cut; `dossier.json` **663,800 / 1,572,864 bytes**):
 
 | Path | What it does |
 | --- | --- |
@@ -151,7 +151,7 @@ Dashboard source files are named so model and farm code sort first inside the 65
 | `lib/playbooks.ts` | 23 category-level farm plan templates |
 | `dashboard/a-model.js` | Shared Huber value model (`radar-5`), growth tilt, sector→category shrinkage, Platt odds & refit stability |
 | `dashboard/b-farm.js` | Shared break-even pro-rata farm sizer & 6–7 step planner (break-even grid up to $50k) |
-| `dashboard/c-app.js`, `index.html`, `style.css` | Static offline UI with filter-aware top-pick strip (`#1 implied value`, `#1 clean watchlist`, `Top net clean`), hollow-ring caveat scope markers, plain-language guides, caveat badges & muted caveat rows, prominent **Clean only** toggle, break-even display & itemized detail view |
+| `dashboard/c-app.js`, `index.html`, `style.css` | Static offline UI with dynamic top-pick callout strip, plain-language guides, caveat badges & muted caveat rows, prominent **Clean only** toggle, break-even display & itemized detail view |
 | `screenshots/` | Four 1440×1000 captures: board, detail (`R25`), filtered clean paying watchlist plans sorted by break-even, and live tokens tab |
 | `vendor/makefun-board.ts` | Vendored make.fun dossier library, unchanged |
 | `.makefun/owner.json` | Repository claim file, unchanged |
