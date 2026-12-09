@@ -1,7 +1,7 @@
 // The token radar's board: one snapshot of the protocol universe in, one ranked board out.
 //
 // Shared code guarantees zero drift between board.json and the browser:
-//   dashboard/a-model.js  Huber value model (radar-5): calibrate(), score(), bootstrapRanks()
+//   dashboard/a-model.js  Huber value model (radar-6): calibrate(), score(), bootstrapRanks()
 //   dashboard/b-farm.js   Break-even pro-rata farm planner: plan(), stepText()
 //   lib/playbooks.ts      Category-level farm templates filled in by b-farm.js
 //   lib/model.ts          This file: parses the snapshot, filters eligible protocols, runs a-model.js
