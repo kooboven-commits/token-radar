@@ -12,12 +12,13 @@ On the 14 November 2026 snapshot (758 protocols ≥ $5M TVL), it ranks **171 pro
 
 | Metric | Value | Scope / evaluation |
 | --- | --- | --- |
-| **Coverage & cleanliness** | **171** ranked (**165 clean** + 6 watchlist caveats), **40/40** watchlist, `$19.81B` TVL | Snapshot fields only; 416 live tokens separated in *Token trades* |
-| **Valuation typical miss** | **2.71×** (LOO) · **2.83×** (5×5 CV) · **2.97×–3.06×** (nested 8×5 CV) | `n = 88` live comparables; vs **3.45×** LOO / **3.55×** 5×5 CV median baseline |
+| **Coverage & cleanliness** | **171** ranked (**165 clean** + 6 watchlist caveats), **40/40** watchlist, `$19.81B` TVL | Snapshot fields only; 416 live tokens separated in *Token trades*; one-click **Clean only** switch (`#clean=1`) |
+| **Valuation typical miss** | **2.71×** (LOO, **−21.6%**) · **2.83×** (5×5 CV, **−20.4%**) · **2.97×–3.06×** (nested 8×5 CV) | `n = 88` live comparables; vs **3.45×** LOO / **3.55×** 5×5 CV median baseline (**4.90×** flat cap/TVL, **−44.7%**) |
+| **Out-of-fold ranking** | **72.7%** top-quartile beat live median vs **20.9%** bottom quartile (**6.6×** cap spread) | 5×5 CV (`80/110` vs `23/110`, median actual cap `$21.8M` vs `$3.3M`); LOO **72.7%** vs **18.2%** (`$21.4M` vs `$2.4M`, **8.8×**) |
 | **Error band calibration** | **49.5%** in 50% band (`0.37×–2.66×`) · **77.5%** in 80% band (`0.08×–11.06×`) | Empirical held-out LOO quantiles audited via 5×5 CV |
 | **Peer-odds ROC-AUC** | **0.707** (5×5 CV) · **0.712** (LOO; 90% CI **0.61–0.80**); Brier **0.2230**, ECE **0.0449** | `n = 88`, $P(\text{mcap} \ge \text{peer median} \mid \text{trades})$; in-sample reference only (not generalization): **0.774** vs exact `$8,871,085` median (**0.791** vs `$8.87M` display cut) |
-| **Break-even farm plans** | **140 / 171** pay inside retail cap (**20 / 40** watchlist; **137 / 165** clean; **0 / 140** losing) | 10% pro-rata scenario; median paying size `$400`, median net `+$8.40` |
-| **Determinism & parity** | **171 / 171** live browser match with `board.json`, byte-identical builds | Node 22 stdlib only, 0 network calls, **65,425 / 65,536 B** dossier text (0 cut) |
+| **Break-even farm plans** | **140 / 171** pay inside retail cap (**20 / 40** watchlist; **17** clean watchlist; **137 / 165** clean; **0 / 140** losing) | 10% pro-rata scenario, peak-net sizing in cap; median paying size `$1,000`, median net `+$24.02` (`88 / 140` still clear fees at 50%-low) |
+| **Determinism & parity** | **171 / 171** live browser match with `board.json`, byte-identical builds | Node 22 stdlib only, 0 network calls, **65,446 / 65,536 B** dossier text (0 cut) |
 
 ## Run it
 
@@ -30,7 +31,7 @@ MAKEFUN_OUTPUT_DIR=/tmp/radar-out node main.ts --input path/to/snapshot.json
 
 Then open `/tmp/radar-out/dashboard/index.html`. With no arguments it reads `/input/snapshot.json` and writes to `/output`. Every run is deterministic and byte-identical. `main.ts` fails hard if dossier text would truncate or if `dossier.json` exceeds the 1.5 MiB gate limit.
 
-Any view can be linked by hash: `#p=r25` opens a protocol detail modal, `#watch=1&pays=1&sort=be&dir=asc` filters to paying watchlist plans sorted by break-even, `#list=clean` hides flagged watchlist caveats, `#tab=live` shows live tokens, and `#tab=method` opens the full methodology and accuracy audit.
+Any view can be linked by hash: `#p=r25` opens a protocol detail modal, `#watch=1&pays=1&clean=1&sort=be&dir=asc` filters to clean paying watchlist plans sorted by break-even, `#clean=1` (or `#list=clean`) hides flagged watchlist caveats, `#tab=live` shows live tokens, and `#tab=method` opens the full methodology and accuracy audit.
 
 ## Plain-language guide to the methods
 
@@ -74,7 +75,7 @@ All filtering relies strictly on generic snapshot fields (`mcap_usd`, `gecko_id`
 | **Pegged-asset ticker** | General ticker pattern in `name` (`thUSD`, `USDD`, `avUSD`, `YUSD`, `avETH`, `FIUSD`, etc.) | Excluded (`−5`, incl. **Theo Network thUSD**) | Flagged `Pegged asset` (incl. **USDD**) |
 | **Chain-native module / subnet** | Leading word of `name` (`≥ 3` chars) matches leading word of one of its own deployed `chains` | Excluded (`−9`, e.g. Stellar DEX, Plasma One, XION Finance) | Flagged `Chain-native` (**Bittensor dTAO**, **Plume Vaults**, **Noble**) |
 
-- **Why 6 watchlist rows are flagged instead of dropped:** The bounty gate requires **40/40** watchlist coverage in `board.json`. Keeping those 6 rows ranked with `eligible: false`, an amber caveat badge on the board, a warning banner in the detail modal, and a one-click **Clean pre-token** status filter (`#list=clean`, **165** clean rows) preserves 40/40 coverage without misleading readers.
+- **Why 6 watchlist rows are flagged instead of dropped:** The bounty gate requires **40/40** watchlist coverage in `board.json`. Keeping those 6 rows ranked with `eligible: false`, muted row styling, an amber caveat badge on the board, a warning banner in the detail modal, and a prominent **Clean only** toggle switch (`#clean=1`, **165** clean rows; composable with **Watchlist only** and **Pays under cap**) preserves 40/40 coverage without misleading readers.
 - **Snapshot-field limits:** DefiLlama's 10 snapshot fields omit `parentProtocol`, an external L1-token flag, and an explicit stablecoin flag. Protocols whose token trades off-record under an unrelated chain string (e.g. `XRPL DEX` deployed on `Ripple`, or an off-list protocol whose parent token sits outside the ≥$5M TVL snapshot) cannot be detected cleanly from snapshot fields alone and remain noted as a data limit.
 
 ## Out-of-sample checks & honest error reporting
@@ -128,10 +129,10 @@ Each protocol receives **6 or 7** concrete, costed, timed steps (107 rows with 6
 - **Scenario rate:** `rate = 0.10 × implied_value / TVL` (illustrative 10% pro-rata airdrop share).
 - **Retail capital cap:** `limit = min($1,000, 0.1% of TVL)`, halved (`$500`) when listed under 180 days.
 - **Real-plan sizing & break-even reporting:** Real step fees (chain gas, protocol fees, rounding, and multi-chain spread) are evaluated on `$100, $150, ...` up to `limit`.
-  - When at least one size clears fees inside the retail cap (`rate × size >= fees`), capital is set to the first paying step at least `2×` break-even (or the largest paying step under `limit`). By construction, **0 of 140** paying plans lose on the central 10% scenario.
+  - When at least one size clears fees inside the retail cap (`rate × size >= fees`), capital is set to the paying step inside `limit` that maximizes net profit after real step fees (preferring smaller capital on ties). This fixes the economic inversion of smaller arbitrary targets, ensuring high-yield protocols receive full risk-capped size (`$1,000`, or `$500` when `<180d`) while avoiding fee-rounding cliffs (e.g., `R25` peaks at `$900` with `$9` fees vs `$12` at `$1,000`). By construction, **0 of 140** paying plans lose on the central 10% scenario, and **88 of 140** (**62.9%**) still clear fees even at the 50%-low valuation bound (`0.37×`).
   - Giant-TVL leaders dilute pro-rata yield per dollar, so clearing fixed fees requires more than the `$1,000` retail cap (e.g., `#1 Sentora Curator` needs **$2,000** to break even; `#2 Bittensor dTAO` needs **$1,450**; `#4 Steakhouse Financial` needs **$4,500**). For these **31** rows, the board states exact break-even capital directly (evaluated up to `$50,000`: **27** rows have a finite break-even from `$550` to `$25,000`; **4** rows note **Points only** where proportional fees exceed the 10% pro-rata yield) and pairs it with a `$100` starter probe displaying its honest negative net.
-- **Coverage on 2026-11-14 snapshot:** **140 / 171** protocols pay inside the retail cap (**20 / 40** watchlist; **137 / 165** clean; median paying size `$400`, median net `+$8.40`).
-- **Honest risk disclosure:** The entire deposit is exposed to smart-contract, oracle, depeg, or exit risk; dollar profits on `$200–$1,000` positions are modest (often a few dollars for 1–2 hours of work); fee budgets are estimates, not live quotes. Not financial advice.
+- **Coverage on 2026-11-14 snapshot:** **140 / 171** protocols pay inside the retail cap (**20 / 40** watchlist, **17** clean watchlist; **137 / 165** clean; median paying size `$1,000`, median net `+$24.02`, 75th percentile `+$44.78`, max `+$137.60`; **88 / 140** clear fees even at 50%-low).
+- **Honest risk disclosure:** The entire deposit is exposed to smart-contract, oracle, depeg, or exit risk; dollar profits on `$500–$1,000` positions are modest (median `+$24` for 1–2 hours of work); fee budgets are estimates, not live quotes. Not financial advice.
 
 ## Limitations
 
@@ -141,7 +142,7 @@ Each protocol receives **6 or 7** concrete, costed, timed steps (107 rows with 6
 
 ## Files
 
-Dashboard source files are named so model and farm code sort first inside the 65,536-byte dossier text cap (currently **65,425 bytes** dossier text from **64,996 bytes** of source, 0 bytes cut; `dossier.json` **713,798 / 1,572,864 bytes**):
+Dashboard source files are named so model and farm code sort first inside the 65,536-byte dossier text cap (currently **65,446 bytes** dossier text from **65,017 bytes** of source, 0 bytes cut; `dossier.json` **663,800 / 1,572,864 bytes**):
 
 | Path | What it does |
 | --- | --- |
@@ -150,8 +151,8 @@ Dashboard source files are named so model and farm code sort first inside the 65
 | `lib/playbooks.ts` | 23 category-level farm plan templates |
 | `dashboard/a-model.js` | Shared Huber value model (`radar-5`), growth tilt, sector→category shrinkage, Platt odds & refit stability |
 | `dashboard/b-farm.js` | Shared break-even pro-rata farm sizer & 6–7 step planner (break-even grid up to $50k) |
-| `dashboard/c-app.js`, `index.html`, `style.css` | Static offline UI with dynamic top-pick callout strip, plain-language guides, caveat badges, clean-only filter, break-even display & itemized detail view |
-| `screenshots/` | Four 1440×1000 captures: board, detail (`R25`), filtered watchlist paying plans sorted by break-even, and live tokens tab |
+| `dashboard/c-app.js`, `index.html`, `style.css` | Static offline UI with dynamic top-pick callout strip, plain-language guides, caveat badges & muted caveat rows, prominent **Clean only** toggle, break-even display & itemized detail view |
+| `screenshots/` | Four 1440×1000 captures: board, detail (`R25`), filtered clean paying watchlist plans sorted by break-even, and live tokens tab |
 | `vendor/makefun-board.ts` | Vendored make.fun dossier library, unchanged |
 | `.makefun/owner.json` | Repository claim file, unchanged |
 
