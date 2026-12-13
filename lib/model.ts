@@ -1,11 +1,11 @@
 // The token radar's board: one snapshot of the protocol universe in, one ranked board out.
 //
 // Shared code guarantees zero drift between board.json and the browser:
-//   dashboard/a-model.js  Huber value model (radar-6): calibrate(), score(), bootstrapRanks()
-//   dashboard/b-farm.js   Break-even pro-rata farm planner: plan(), stepText()
+//   dashboard/a-model.js  Huber value model (radar-6) + token-on-record odds: calibrate(), score(), fitOdds()
+//   dashboard/b-farm.js   Break-even pro-rata farm planner with tx counts, net/hour and T-bill hurdle
 //   lib/playbooks.ts      Category-level farm templates filled in by b-farm.js
-//   lib/model.ts          This file: parses the snapshot, filters eligible protocols, runs a-model.js
-//                         and b-farm.js, audits CV metrics, and validates every gate rule.
+//   lib/model.ts          This file: parses the snapshot, applies the house product rule at every TVL,
+//                         runs a-model.js and b-farm.js, audits held-out CV metrics, validates every gate rule.
 
 import '../dashboard/a-model.js';
 import '../dashboard/b-farm.js';
@@ -55,16 +55,14 @@ export interface Calibration {
   comparables: number;
   at_100m_usd: number;
   exponent: number;
-  huber: { beta: number[]; sec: Record<string, number>; cat: Record<string, number> };
+  huber: { beta: number[]; sec: Record<string, number> };
   stats: { med_growth: number; med_age: number; min_age: number; board_med_growth: number; board_med_age: number };
   sectors: Record<string, { n: number; factor: number }>;
-  categories: Record<string, { n: number; sector: string; factor: number }>;
   band_low: number;
   band_high: number;
   band_p10: number;
   band_p90: number;
-  peer_median_usd: number;
-  platt: { a: number; b: number; mu: number; sd: number };
+  odds: OddsModel;
   cv: {
     const_loo: CvMetrics;
     flat_loo: CvMetrics;
@@ -73,16 +71,24 @@ export interface Calibration {
     huber_5x5: CvMetrics;
     cov50: number;
     cov80: number;
-    brier: number;
-    brier_base: number;
-    ece: number;
-    auc: number;
-    auc_ci: [number, number];
     top_q_prec: number;
     bot_q_prec: number;
     top_q_med_usd: number;
     bot_q_med_usd: number;
   };
+}
+
+export interface OddsModel {
+  base: number; med_age: number; flags: string[]; off: string[]; w: number[]; mu: number[]; sd: number[];
+  cat: Record<string, [number, number]>;
+}
+
+export interface OddsCv {
+  peers: number; with_token: number; reps: number; folds: number;
+  auc: number; auc_sd: number; brier: number; brier_base: number; ece: number; log_loss: number;
+  ablation: { group: string; auc: number; drop: number }[];
+  tvl_only_auc: number;
+  board_odds_vs_value_spearman: number;
 }
 
 export interface Score {
@@ -92,7 +98,7 @@ export interface Score {
   growth: number;
   age: number;
   chains: number;
-  peer_odds: number;
+  token_odds: number;
   implied: number;
   low: number;
   high: number;
@@ -116,8 +122,13 @@ export interface FarmPlan {
   limit: number;
   break_even: number | null;
   pays: boolean;
+  gas_tx: number;
+  txs: number;
   fees: number;
   net: number;
+  tbill: number;
+  per_hour: number;
+  beats_tbill: boolean;
   minutes: number;
   hold_days: number;
   why: string;
@@ -152,7 +163,9 @@ export interface BoardRow extends Candidate {
   implied_high_usd: number;
   implied_p10_usd: number;
   implied_p90_usd: number;
-  peer_odds: number;
+  token_odds: number;
+  odds_weighted_usd: number;
+  odds_weighted_rank: number;
   model: {
     curve_usd: number;
     sector: string;
@@ -169,6 +182,11 @@ export interface BoardRow extends Candidate {
     pays: boolean;
     fees_usd: number;
     net_usd: number;
+    tbill_usd: number;
+    net_after_tbill_per_hour_usd: number;
+    beats_tbill: boolean;
+    gas_per_tx_usd: number;
+    tx_count: number;
     hands_on_minutes: number;
     hold_days: number;
   };
@@ -177,6 +195,7 @@ export interface BoardRow extends Candidate {
 
 export interface RadarRow extends Candidate {
   rank: number;
+  odds_weighted_rank: number;
   rank_low: number;
   rank_high: number;
   implied_value_usd: number;
@@ -199,6 +218,7 @@ export interface RadarData {
   source: string;
   floor_usd: number;
   calibration: Calibration;
+  odds_cv: OddsCv;
   counts: {
     protocols: number;
     live: number;
@@ -206,6 +226,8 @@ export interface RadarData {
     family: number;
     pegged: number;
     chain_native: number;
+    wrapper: number;
+    parent: number;
     flagged_watchlist: number;
     flagged: number;
     clean: number;
@@ -220,16 +242,20 @@ export interface RadarData {
   live: LiveRow[];
 }
 
+export interface OddsPeer {
+  category: string | null; chains: string[]; tvl_usd: number; change_7d: number | null; age_days: number | null; y: number;
+}
+
 interface Shared {
   RadarModel: {
     K: { boot_seed: number };
-    calibrate(live: Comparable[], pre: Candidate[]): Calibration;
+    calibrate(live: Comparable[], pre: Candidate[], peers: OddsPeer[]): Calibration;
     score(p: Candidate, cal: Calibration): Score;
     bootstrapRanks(live: Comparable[], pre: Candidate[]): Record<string, { rank_low: number; rank_high: number }>;
     fitRaw(live: Comparable[]): unknown;
     predRaw(m: unknown, p: Comparable): number;
-    fitPlatt(scores: number[], labels: number[]): { a: number; b: number; mu: number; sd: number };
-    evalPlatt(pl: { a: number; b: number; mu: number; sd: number }, s: number): number;
+    fitOdds(peers: OddsPeer[], off?: string[]): OddsModel;
+    oddsOf(m: OddsModel, p: Omit<OddsPeer, 'y'>): number;
     quantile(list: number[], q: number): number;
     rng32(seed: number): () => number;
     mean(list: number[]): number;
@@ -276,16 +302,16 @@ function rocAuc(scores: number[], labels: number[]): number {
   return np ? conc / np : 0.5;
 }
 
-/** Repeated 5x5 k-fold CV audit (coefficients, LOO bands and Platt parameters refitted inside each fold). */
-function audit5x5(live: Comparable[], oofPred: number[], yAll: number[]) {
-  const { K, fitRaw, predRaw, fitPlatt, evalPlatt, quantile, rng32, mean, round } = RadarModel;
+/** Repeated 5x5 k-fold CV audit of the value model (coefficients and LOO bands refitted inside each fold). */
+function audit5x5(live: Comparable[]) {
+  const { K, fitRaw, predRaw, quantile, rng32, round } = RadarModel;
   const zero = { med_abs: 0, miss_x: 1, mae: 0, rmse: 0, r2: 0, spearman: 0 };
   if (live.length < 10) {
-    return { const_5x5: zero, huber_5x5: zero, cov50: 0.5, cov80: 0.8, brier: 0.25, brier_base: 0.25, ece: 0, auc: 0.5, auc_ci: [0.5, 0.5] as [number, number], top_q_prec: 0.5, bot_q_prec: 0.5, top_q_med_usd: 0, bot_q_med_usd: 0 };
+    return { const_5x5: zero, huber_5x5: zero, cov50: 0.5, cov80: 0.8, top_q_prec: 0.5, bot_q_prec: 0.5, top_q_med_usd: 0, bot_q_med_usd: 0 };
   }
-  const kAct: number[] = [], kPred: number[] = [], kConst: number[] = [], oddsAll: number[] = [], lblAll: number[] = [];
+  const kAct: number[] = [], kPred: number[] = [], kConst: number[] = [];
   const topQCaps: number[] = [], botQCaps: number[] = [];
-  let cov50 = 0, cov80 = 0, brier = 0, brierBase = 0, topQHits = 0, botQHits = 0, qTot = 0;
+  let cov50 = 0, cov80 = 0, topQHits = 0, botQHits = 0, qTot = 0;
   for (let rep = 0; rep < 5; rep++) {
     const r = rng32(K.boot_seed + rep * 997), idx = live.map((_, j) => j);
     for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [idx[i], idx[j]] = [idx[j]!, idx[i]!]; }
@@ -295,23 +321,16 @@ function audit5x5(live: Comparable[], oofPred: number[], yAll: number[]) {
     for (let f = 0; f < 5; f++) {
       const teSet = new Set(folds[f]);
       const trF = live.filter((_, j) => !teSet.has(j)), teF = folds[f]!.map((j) => live[j]!);
-      const inS: number[] = [], inR: number[] = [];
-      trF.forEach((p, a) => {
-        const sp = predRaw(fitRaw(trF.filter((_, j) => j !== a)), p);
-        inS.push(sp); inR.push(Math.log(p.mcap_usd) - sp);
-      });
+      const inR: number[] = [];
+      trF.forEach((p, a) => { inR.push(Math.log(p.mcap_usd) - predRaw(fitRaw(trF.filter((_, j) => j !== a)), p)); });
       const q25 = quantile(inR, 0.25), q75 = quantile(inR, 0.75), q10 = quantile(inR, 0.10), q90 = quantile(inR, 0.90);
-      const medLog = quantile(trF.map((p) => Math.log(p.mcap_usd)), 0.5);
-      const medM = quantile(trF.map((p) => p.mcap_usd), 0.5), tLbl = trF.map((p) => (p.mcap_usd >= medM ? 1 : 0));
-      const plF = fitPlatt(inS, tLbl), base = mean(tLbl), mF = fitRaw(trF);
+      const medLog = quantile(trF.map((p) => Math.log(p.mcap_usd)), 0.5), medM = quantile(trF.map((p) => p.mcap_usd), 0.5), mF = fitRaw(trF);
       teF.forEach((p) => {
-        const pr = predRaw(mF, p), yl = Math.log(p.mcap_usd), lbl = p.mcap_usd >= medM ? 1 : 0;
-        const prob = evalPlatt(plF, pr);
-        kAct.push(yl); kPred.push(pr); kConst.push(medLog); oddsAll.push(prob); lblAll.push(lbl);
-        repRows.push({ pr, lbl, mcap: p.mcap_usd });
+        const pr = predRaw(mF, p), yl = Math.log(p.mcap_usd);
+        kAct.push(yl); kPred.push(pr); kConst.push(medLog);
+        repRows.push({ pr, lbl: p.mcap_usd >= medM ? 1 : 0, mcap: p.mcap_usd });
         if (yl >= pr + q25 && yl <= pr + q75) cov50++;
         if (yl >= pr + q10 && yl <= pr + q90) cov80++;
-        brier += (prob - lbl) ** 2; brierBase += (base - lbl) ** 2;
       });
     }
     repRows.sort((a, b) => b.pr - a.pr);
@@ -320,33 +339,58 @@ function audit5x5(live: Comparable[], oofPred: number[], yAll: number[]) {
     repRows.slice(0, qN).forEach((o) => { topQHits += o.lbl; topQCaps.push(o.mcap); });
     repRows.slice(-qN).forEach((o) => { botQHits += o.lbl; botQCaps.push(o.mcap); });
   }
-  const paired = oddsAll.map((p, i) => ({ p, y: lblAll[i]! })).sort((a, b) => a.p - b.p);
-  let ece = 0;
-  for (let b = 0; b < 5; b++) {
-    const sl = paired.slice(Math.floor((b * paired.length) / 5), Math.floor(((b + 1) * paired.length) / 5));
-    if (sl.length) ece += (sl.length / paired.length) * Math.abs(mean(sl.map((o) => o.p)) - mean(sl.map((o) => o.y)));
-  }
-  // Seeded bootstrap 90% CI on LOO AUC.
-  const medY = quantile(yAll, 0.5), yBin = yAll.map((v) => (v >= medY ? 1 : 0)), rb = rng32(K.boot_seed + 31), bootAuc: number[] = [];
-  for (let t = 0; t < 1000; t++) {
-    const sc: number[] = [], lb: number[] = [];
-    for (let i = 0; i < yAll.length; i++) { const k = Math.floor(rb() * yAll.length); sc.push(oofPred[k]!); lb.push(yBin[k]!); }
-    bootAuc.push(rocAuc(sc, lb));
-  }
   return {
     const_5x5: cvMetrics(kConst, kAct),
     huber_5x5: cvMetrics(kPred, kAct),
     cov50: round(kPred.length ? cov50 / kPred.length : 0.5, 3),
     cov80: round(kPred.length ? cov80 / kPred.length : 0.8, 3),
-    brier: round(oddsAll.length ? brier / oddsAll.length : 0.25, 4),
-    brier_base: round(oddsAll.length ? brierBase / oddsAll.length : 0.25, 4),
-    ece: round(ece, 4),
-    auc: round(rocAuc(oddsAll, lblAll), 3),
-    auc_ci: [round(quantile(bootAuc, 0.05), 2), round(quantile(bootAuc, 0.95), 2)] as [number, number],
     top_q_prec: round(qTot ? topQHits / qTot : 0.5, 3),
     bot_q_prec: round(qTot ? botQHits / qTot : 0.5, 3),
     top_q_med_usd: Math.round(quantile(topQCaps, 0.5)),
     bot_q_med_usd: Math.round(quantile(botQCaps, 0.5)),
+  };
+}
+
+/** Repeated stratified 5x5 CV of the token-on-record odds; the whole encoder (category log-odds, chain counts and
+ *  flags, age quartiles, growth clip, standardisation) and the logistic fit are refitted inside every training fold. Ablation drops one feature group. */
+function oddsAudit(peers: OddsPeer[]): Omit<OddsCv, 'board_odds_vs_value_spearman'> {
+  const { K, fitOdds, oddsOf, rng32, round, mean } = RadarModel;
+  const REPS = 5, FOLDS = 5;
+  const run = (off: string[]) => {
+    const P: number[] = [], Y: number[] = [], aucs: number[] = [];
+    for (let rep = 0; rep < REPS; rep++) {
+      const r = rng32(K.boot_seed + 7919 * (rep + 1)), fold = new Array<number>(peers.length);
+      for (const cls of [1, 0]) {
+        const idx = peers.map((p, i) => (p.y === cls ? i : -1)).filter((i) => i >= 0);
+        for (let i = idx.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [idx[i], idx[j]] = [idx[j]!, idx[i]!]; }
+        idx.forEach((v, pos) => { fold[v] = pos % FOLDS; });
+      }
+      const rp: number[] = [], ry: number[] = [];
+      for (let f = 0; f < FOLDS; f++) {
+        const m = fitOdds(peers.filter((_, i) => fold[i] !== f), off);
+        peers.forEach((p, i) => { if (fold[i] === f) { rp.push(oddsOf(m, p)); ry.push(p.y); } });
+      }
+      aucs.push(rocAuc(rp, ry)); P.push(...rp); Y.push(...ry);
+    }
+    return { P, Y, auc: mean(aucs), sd: Math.sqrt(mean(aucs.map((a) => (a - mean(aucs)) ** 2))) };
+  };
+  const full = run([]), base = mean(full.Y);
+  const paired = full.P.map((p, i) => ({ p, y: full.Y[i]! })).sort((a, b) => a.p - b.p);
+  let ece = 0;
+  for (let b = 0; b < 10; b++) {
+    const sl = paired.slice(Math.floor((b * paired.length) / 10), Math.floor(((b + 1) * paired.length) / 10));
+    if (sl.length) ece += (sl.length / paired.length) * Math.abs(mean(sl.map((o) => o.p)) - mean(sl.map((o) => o.y)));
+  }
+  const ablation = ['category', 'age', 'tvl', 'chains', 'growth'].map((group) => {
+    const a = run([group]).auc;
+    return { group, auc: round(a, 3), drop: round(full.auc - a, 3) };
+  });
+  return {
+    peers: peers.length, with_token: peers.filter((p) => p.y === 1).length, reps: REPS, folds: FOLDS,
+    auc: round(full.auc, 3), auc_sd: round(full.sd, 3),
+    brier: round(mean(full.P.map((p, i) => (p - full.Y[i]!) ** 2)), 3), brier_base: round(base * (1 - base), 3),
+    ece: round(ece, 3), log_loss: round(-mean(full.P.map((p, i) => Math.log(full.Y[i] ? p : 1 - p))), 3),
+    ablation, tvl_only_auc: round(run(['category', 'age', 'chains', 'growth']).auc, 3),
   };
 }
 
@@ -380,6 +424,14 @@ const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0
 
 export function isPreToken(p: SnapshotProtocol): boolean {
   return p.mcap_usd === null && p.gecko_id === null && p.symbol === null;
+}
+
+// The house's own watchlist product rule (RULES: categories, version marker, wrapped/staked/staking, exchange
+// prefix), applied at every TVL: it decides who is ranked. The stricter isProduct below only flags and trains.
+const HOUSE_CATEGORIES = new Set(['Bridge', 'Canonical Bridge', 'Liquid Staking', 'Liquid Restaking', 'Restaked BTC', 'CEX']);
+const HOUSE_WORD = /\b(wrapped|staked|staking)\b/i;
+export function isHouseProduct(p: SnapshotProtocol): boolean {
+  return HOUSE_CATEGORIES.has(p.category ?? '') || VERSIONED.test(p.name) || HOUSE_WORD.test(p.name) || EXCHANGE.test(p.name);
 }
 
 export function isProduct(p: SnapshotProtocol): boolean {
@@ -419,47 +471,39 @@ export function familyToken(p: SnapshotProtocol, live: SnapshotProtocol[]): stri
 
 export function sortOut(snapshot: Snapshot): {
   candidates: Candidate[]; live: SnapshotProtocol[];
-  product: number; family: number; pegged: number; chain_native: number;
+  product: number; family: number; pegged: number; chain_native: number; wrapper: number; parent: number;
 } {
   const watchlist = new Set(snapshot.watchlist);
   const live = snapshot.protocols.filter((p) => !isPreToken(p) && !watchlist.has(p.slug));
   const candidates: Candidate[] = [];
-  let product = 0;
-  let family = 0;
-  let pegged = 0;
-  let chain_native = 0;
+  let product = 0, family = 0, pegged = 0, chain_native = 0, wrapper = 0, parent = 0;
   for (const p of snapshot.protocols) {
     const watched = watchlist.has(p.slug);
     if (!watched && !isPreToken(p)) continue;
     if (p.tvl_usd <= 0) continue;
+    if (!watched && isHouseProduct(p)) { product++; continue; }
     const prod = isProduct(p);
     const token = familyToken(p, live);
     const peg = peggedAssetTicker(p);
     const nativeChain = chainNativeOf(p);
-    if (!watched) {
-      if (prod) { product++; continue; }
-      if (token !== null) { family++; continue; }
-      if (peg !== null) { pegged++; continue; }
-      if (nativeChain !== null) { chain_native++; continue; }
-    }
     const listing: Listing = watched ? 'watchlist' : p.tvl_usd < snapshot.floor_usd ? 'early' : 'off-list';
     let flag: string | null = null;
     let flag_reason: string | null = null;
     if (token !== null) {
       flag = `${token} trades`;
-      flag_reason = `Same-family live protocol already records ${token}; kept only for 40/40 watchlist coverage.`;
+      flag_reason = `Same-family live protocol already records ${token}; value may accrue to that token.`; family++;
     } else if (peg !== null) {
       flag = 'Pegged asset';
-      flag_reason = `Protocol name carries pegged-asset ticker (${peg}) rather than an independent governance token; kept only for 40/40 watchlist coverage.`;
+      flag_reason = `Name carries a pegged-asset ticker (${peg}): the product may be the asset, not a governance token.`; pegged++;
     } else if (nativeChain !== null) {
       flag = 'Chain-native';
-      flag_reason = `Name matches deployed chain (${nativeChain}), indicating a chain-native module or subnet rather than a standalone pre-token protocol; kept only for 40/40 watchlist coverage.`;
+      flag_reason = `Name matches its chain (${nativeChain}): likely a chain-native module whose value accrues to the chain token.`; chain_native++;
     } else if (prod) {
       flag = 'Asset wrapper';
-      flag_reason = `Categorised as ${p.category ?? 'product/wrapper'} rather than a standalone pre-token protocol; kept only for 40/40 watchlist coverage.`;
+      flag_reason = `Categorised as ${p.category ?? 'product/wrapper'} (or named restaking): may wrap an asset that already trades.`; wrapper++;
     } else if (listing === 'off-list') {
       flag = 'Has a parent';
-      flag_reason = `TVL is above the watchlist floor but off DefiLlama's watchlist because it records a parent protocol; value may accrue to the parent.`;
+      flag_reason = `TVL is above the watchlist floor but off DefiLlama's watchlist because it records a parent protocol; value may accrue to the parent.`; parent++;
     }
     candidates.push({
       slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd,
@@ -471,31 +515,39 @@ export function sortOut(snapshot: Snapshot): {
       flag_reason,
     });
   }
-  return { candidates, live, product, family, pegged, chain_native };
+  return { candidates, live, product, family, pegged, chain_native, wrapper, parent };
 }
 
 export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: RadarData } {
-  const { candidates, live, product, family, pegged, chain_native } = sortOut(snapshot);
+  const { candidates, live, product, family, pegged, chain_native, wrapper, parent } = sortOut(snapshot);
   const isComparable = (p: SnapshotProtocol): boolean => p.mcap_usd !== null && p.mcap_usd > 0 && p.tvl_usd > 0 && !isProduct(p);
   const comparables: Comparable[] = live.filter(isComparable).map((p) => ({
     slug: p.slug, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd,
     change_7d: p.change_7d, age_days: ageDays(snapshot.as_of, p.listed_at), mcap_usd: p.mcap_usd!,
   }));
-  const rawCal = RadarModel.calibrate(comparables, candidates) as Calibration & { _oof?: Record<string, number[]> };
+  // Odds peers: every protocol the house product rule keeps, token or not; label = a token on record.
+  const peers: OddsPeer[] = snapshot.protocols.filter((p) => p.tvl_usd > 0 && !isHouseProduct(p)).map((p) => ({
+    category: p.category, chains: p.chains, tvl_usd: p.tvl_usd, change_7d: p.change_7d,
+    age_days: ageDays(snapshot.as_of, p.listed_at), y: isPreToken(p) ? 0 : 1,
+  }));
+  const rawCal = RadarModel.calibrate(comparables, candidates, peers) as Calibration & { _oof?: Record<string, number[]> };
   const oof = rawCal._oof!;
   delete rawCal._oof;
   rawCal.cv = {
     const_loo: cvMetrics(oof.oofConst!, oof.yAll!),
     flat_loo: cvMetrics(oof.oofFlat!, oof.yAll!),
     huber_loo: cvMetrics(oof.oofPred!, oof.yAll!),
-    ...audit5x5(comparables, oof.oofPred!, oof.yAll!),
+    ...audit5x5(comparables),
   };
   const calibration: Calibration = rawCal;
   const boot = RadarModel.bootstrapRanks(comparables, candidates);
 
-  const board: BoardRow[] = candidates
+  const scored = candidates
     .map((p) => ({ p, s: RadarModel.score(p, calibration) }))
-    .sort((a, b) => b.s.implied - a.s.implied || byCodeUnit(a.p.slug, b.p.slug))
+    .sort((a, b) => b.s.implied - a.s.implied || byCodeUnit(a.p.slug, b.p.slug));
+  const weighted = (o: { s: Score }): number => Math.round(o.s.implied * o.s.token_odds);
+  const wRank = new Map(scored.slice().sort((a, b) => weighted(b) - weighted(a) || a.s.implied - b.s.implied || byCodeUnit(a.p.slug, b.p.slug)).map((o, i) => [o.p.slug, i + 1]));
+  const board: BoardRow[] = scored
     .map(({ p, s }, i) => {
       const farm = RadarFarm.plan(p, PLAYBOOKS, s);
       const b = boot[p.slug] ?? { rank_low: i + 1, rank_high: i + 1 };
@@ -510,7 +562,9 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
         implied_high_usd: s.high,
         implied_p10_usd: s.p10,
         implied_p90_usd: s.p90,
-        peer_odds: s.peer_odds,
+        token_odds: s.token_odds,
+        odds_weighted_usd: weighted({ s }),
+        odds_weighted_rank: wRank.get(p.slug)!,
         model: {
           curve_usd: Math.round(s.curve_usd),
           sector: s.sector,
@@ -527,6 +581,11 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
           pays: farm.pays,
           fees_usd: farm.fees,
           net_usd: farm.net,
+          tbill_usd: farm.tbill,
+          net_after_tbill_per_hour_usd: farm.per_hour,
+          beats_tbill: farm.beats_tbill,
+          gas_per_tx_usd: farm.gas_tx,
+          tx_count: farm.txs,
           hands_on_minutes: farm.minutes,
           hold_days: farm.hold_days,
         },
@@ -542,14 +601,15 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
     source: snapshot.source,
     floor_usd: snapshot.floor_usd,
     calibration,
+    odds_cv: { ...oddsAudit(peers), board_odds_vs_value_spearman: cvMetrics(board.map((r) => r.token_odds), board.map((r) => Math.log(r.implied_value_usd))).spearman },
     counts: {
-      protocols: snapshot.protocols.length, live: live.length, product, family, pegged, chain_native,
+      protocols: snapshot.protocols.length, live: live.length, product, family, pegged, chain_native, wrapper, parent,
       flagged_watchlist: flaggedWatchlist, flagged, clean: board.length - flagged, ranked: board.length,
       watchlist: snapshot.watchlist.length, watchlist_covered: on('watchlist'), early: on('early'), off_list: on('off-list'),
     },
     playbooks: PLAYBOOKS,
     rows: board.map((r) => ({
-      rank: r.rank, rank_low: r.rank_low, rank_high: r.rank_high, slug: r.slug, name: r.name,
+      rank: r.rank, odds_weighted_rank: r.odds_weighted_rank, rank_low: r.rank_low, rank_high: r.rank_high, slug: r.slug, name: r.name,
       category: r.category, chains: r.chains, tvl_usd: r.tvl_usd, change_7d: r.change_7d,
       listed_at: r.listed_at, age_days: r.age_days, listing: r.listing, family: r.family,
       eligible: r.eligible, flag: r.flag, flag_reason: r.flag_reason,
@@ -612,7 +672,7 @@ export function boardIssue(board: BoardRow[], snapshot: Snapshot): string | null
     if (steps.length < 3 || steps.length > 12) return `${r.slug} has ${steps.length} farm steps`;
     for (const s of steps) if (s.length < 20 || s.length > 600) return `${r.slug} has a farm step of ${s.length} characters`;
     if (!Number.isSafeInteger(r.implied_value_usd) || r.implied_value_usd <= 0 || r.implied_value_usd > 1e14) return `${r.slug} has implied value ${r.implied_value_usd}`;
-    if (!Number.isFinite(r.peer_odds) || r.peer_odds < 0 || r.peer_odds > 1) return `${r.slug} has bad peer_odds ${r.peer_odds}`;
+    if (!Number.isFinite(r.token_odds) || r.token_odds < 0 || r.token_odds > 1) return `${r.slug} has bad token_odds ${r.token_odds}`;
     if (r.farm.pays && r.farm.net_usd < 0) return `${r.slug} is labelled as paying with negative net ${r.farm.net_usd}`;
   }
   return null;
