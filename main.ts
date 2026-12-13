@@ -96,7 +96,9 @@ if (dossierText.includes('[Cut at ') || textBytes > TEXT_MAX_BYTES) {
 }
 writeFileSync(join(out, 'dossier.json'), dossierBytes);
 
+const C = radar.counts, O = radar.odds_cv;
 process.stdout.write(
-  `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.counts.clean} clean, ${radar.counts.flagged} flagged: ${radar.counts.flagged_watchlist} watchlist caveats + ${radar.counts.off_list} off-list parent; ${radar.counts.early} early; ${radar.counts.live} with a token, ${radar.counts.product} products, ${radar.counts.family} family, ${radar.counts.pegged} pegged-asset and ${radar.counts.chain_native} chain-native set aside)\n` +
+  `token radar: ${C.protocols} protocols = ${C.ranked} ranked + ${C.live} with a token on record + ${C.product} house-rule products; ${C.watchlist_covered}/${C.watchlist} watchlist, ${C.clean} clean, ${C.flagged} flagged (${C.family} family, ${C.pegged} pegged, ${C.chain_native} chain-native, ${C.wrapper} wrapper, ${C.parent} parent)\n` +
+    `token radar: token-on-record odds ${O.reps}x${O.folds} CV on ${O.peers} peers: AUC ${O.auc} (sd ${O.auc_sd}), Brier ${O.brier} vs ${O.brier_base} base, ECE ${O.ece}\n` +
     `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (${pages.length} files, ${textBytes}/${TEXT_MAX_BYTES} dossier text bytes), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')} (${dossierBytes.length}/${DOSSIER_MAX_BYTES} bytes)\n`,
 );
