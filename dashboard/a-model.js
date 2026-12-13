@@ -1,13 +1,8 @@
-// Value model (radar-6). Shared by main.ts (board.json) and the browser (live recomputation).
-// Only snapshot fields enter; no protocol is named, and every parameter is refitted from live comparables.
-//
-// Implied value = size_curve(TVL) * sector_factor * growth_tilt * age_factor * chains_factor
-//   1. Huber IRLS (delta = 0.8 * MAD, L2 penalty) fits TVL exponent, clamped age, undated flag & log2 chains
-//      on live comparables after dividing out the stated growth tilt (tighter cutoff resists heavy tails).
-//   2. Sector-pooled residuals shrink toward 0 by n/(n+10) (n >= 3); sparse category offsets are dropped to cut variance.
-//   3. Growth tilt = 1 + 0.20 * tanh((change_7d - live_median) / 25), a stated positive judgement (+-20% cap).
-//   4. Uncertainty: leave-one-out 50%/80% value ranges, Platt-calibrated peer odds (conditional on a token
-//      trading; never an issuance forecast), and seeded bootstrap rank stability across 200 model refits.
+// Value model (radar-6) + peer token odds for main.ts and browser; snapshot fields only, no names.
+// Value = size_curve(TVL) * sector * growth * age * chains: Huber IRLS on live comparables, sector
+// residuals shrunk n/(n+10), growth a stated +-20% tanh tilt, LOO bands.
+// Token odds: L2 logistic over every protocol the house product rule keeps, token or not; a readiness
+// index (how often look-alike peers record a token), never a launch forecast. Ranks use value only.
 ((root) => {
   'use strict';
 
@@ -98,7 +93,7 @@
     });
     const clamp = (v) => Math.max(-cap, Math.min(cap, v));
     Object.keys(secG).sort().forEach((s) => { const a = secG[s]; sec[s] = a.length >= K.cat_min ? (clamp(median(a)) * a.length) / (a.length + K.sec_shrink) : 0; });
-    return { sec, cat: {} };
+    return { sec };
   }
   const hierVal = (h, c) => (h.sec[sectorOf(c)] || 0);
 
@@ -114,24 +109,39 @@
     return dot(features(p, m.st), m.beta) + hierVal(m.hier, p.category) + Math.log(growthTilt(p.change_7d, m.st.med_growth));
   }
 
-  // L2-regularized Platt scaling: monotonic re-expression of implied value into P(cap >= peer median | token).
-  function fitPlatt(scores, labels) {
-    const mu = mean(scores), sd = Math.sqrt(mean(scores.map((v) => (v - mu) ** 2))) || 1, z = scores.map((s) => (s - mu) / sd);
-    let a = 0, b = 1;
-    for (let it = 0; it < 20; it++) {
-      let g0 = 0, g1 = -b, h00 = 1e-6, h01 = 0, h11 = 1 + 1e-6;
-      for (let i = 0; i < z.length; i++) {
-        const p = 1 / (1 + Math.exp(-(a + b * z[i]))), w = p * (1 - p);
-        g0 += labels[i] - p; g1 += (labels[i] - p) * z[i]; h00 += w; h01 += w * z[i]; h11 += w * z[i] * z[i];
-      }
-      const det = h00 * h11 - h01 * h01;
-      a += (h11 * g0 - h01 * g1) / det; b += (-h01 * g0 + h00 * g1) / det;
-    }
-    return { a: round(a, 4), b: round(b, 4), mu: round(mu, 4), sd: round(sd, 4) };
+  // Odds x (fit-peer stats): TVL, age, undated, chains, growth, unreported, shrunk LOO category log-odds,
+  // age quartile hinges, growth clip 5-95%, chain reach (min/mean log peer count), chain flags.
+  const ODDS = { k: 5, lam: 10, chain_min: 20 }, GROUPS = 'tvl age age chains growth growth category age age age growth'.split(' ');
+  function oddsX(m, p, y) {
+    const c = m.cat[p.category || 'Other'] || [0, 0], n = c[0] - (y === undefined ? 0 : 1), h = c[1] - (y || 0), g = known(p.change_7d) ? p.change_7d : 0;
+    const x = [Math.log10(p.tvl_usd), (known(p.age_days) ? p.age_days : m.med_age) / 365, known(p.age_days) ? 0 : 1, Math.log(1 + p.chains.length),
+      Math.sign(g) * Math.log1p(Math.abs(g)), known(p.change_7d) ? 0 : 1, Math.log((h + ODDS.k * m.base) / (n - h + ODDS.k * (1 - m.base)))];
+    const reach = p.chains.map((k) => Math.log1p(m.ch[k] || 0));
+    m.age_q.forEach((q) => x.push(Math.max(0, x[1] - q)));
+    x.push(Math.max(m.g_lo, Math.min(m.g_hi, g)), quantile(reach, 0), mean(reach));
+    m.flags.forEach((k) => x.push(p.chains.includes(k) ? 1 : 0));
+    return x.map((v, j) => (m.off.includes(GROUPS[j] || 'chains') ? 0 : (v - (m.mu?.[j] ?? 0)) / (m.sd?.[j] ?? 1)));
   }
-  const evalPlatt = (pl, s) => 1 / (1 + Math.exp(-(pl.a + pl.b * ((s - pl.mu) / pl.sd))));
+  function fitOdds(peers, off = []) {
+    const cat = {}, ch = {}, ag = peers.map((p) => p.age_days).filter(known);
+    peers.forEach((p) => { const c = (cat[p.category || 'Other'] ||= [0, 0]); c[0]++; c[1] += p.y; p.chains.forEach((k) => { ch[k] = (ch[k] || 0) + 1; }); });
+    const gr = peers.map((p) => p.change_7d).filter(known), m = { base: mean(peers.map((p) => p.y)), cat, ch, med_age: ag.length ? median(ag) : 365,
+      age_q: [0.25, 0.5, 0.75].map((q) => quantile(ag, q) / 365), g_lo: quantile(gr, 0.05), g_hi: quantile(gr, 0.95), flags: Object.keys(ch).filter((k) => ch[k] >= ODDS.chain_min).sort(), off };
+    const X0 = peers.map((p) => oddsX(m, p, p.y));
+    m.mu = X0[0].map((_, j) => mean(X0.map((x) => x[j])));
+    m.sd = X0[0].map((_, j) => Math.sqrt(mean(X0.map((x) => (x[j] - m.mu[j]) ** 2))) || 1);
+    const X = peers.map((p) => [1, ...oddsX(m, p, p.y)]), pen = X[0].map((_, j) => (j ? ODDS.lam : 0));
+    let w = pen.map(() => 0);
+    for (let it = 0; it < 25; it++) {
+      const q = X.map((x) => 1 / (1 + Math.exp(-dot(x, w)))), h = q.map((v) => Math.max(1e-6, v * (1 - v)));
+      w = fitWeightedRidge(X, X.map((x, i) => dot(x, w) + (peers[i].y - q[i]) / h[i]), h, pen);
+    }
+    m.w = w.map((v) => round(v, 6));
+    return m;
+  }
+  const oddsOf = (m, p) => 1 / (1 + Math.exp(-dot([1, ...oddsX(m, p)], m.w)));
 
-  function calibrate(live, pre) {
+  function calibrate(live, pre, peers) {
     const raw = fitRaw(live), yAll = live.map((p) => Math.log(p.mcap_usd));
     const oofPred = [], oofFlat = [], oofConst = [], oofRes = [];
     for (let i = 0; i < live.length; i++) {
@@ -140,31 +150,27 @@
       oofFlat.push(Math.log(live[i].tvl_usd) + median(tr.map((q) => Math.log(q.mcap_usd / q.tvl_usd))));
       oofConst.push(median(tr.map((q) => Math.log(q.mcap_usd))));
     }
-    const peerMed = Math.round(median(live.map((p) => p.mcap_usd)) / 1e4) * 1e4;
-    const lbl = live.map((p) => (p.mcap_usd >= peerMed ? 1 : 0));
     const roundMap = (obj) => Object.fromEntries(Object.keys(obj).sort().map((k) => [k, round(obj[k], 4)]));
-    const sectors = {}, categories = {}, catN = {}, secN = {};
-    live.forEach((p) => { const c = p.category || 'Other', s = sectorOf(c); catN[c] = (catN[c] || 0) + 1; secN[s] = (secN[s] || 0) + 1; });
+    const sectors = {}, secN = {};
+    live.forEach((p) => { const s = sectorOf(p.category); secN[s] = (secN[s] || 0) + 1; });
     Object.keys(secN).sort().forEach((s) => { sectors[s] = { n: secN[s], factor: round(Math.exp(raw.hier.sec[s] || 0), 2) }; });
-    Object.keys(catN).sort().forEach((c) => { categories[c] = { n: catN[c], sector: sectorOf(c), factor: round(Math.exp(hierVal(raw.hier, c)), 2) }; });
 
     return {
       comparables: live.length, at_100m_usd: Math.round(Math.exp(raw.beta[0]) / 1e4) * 1e4, exponent: round(raw.beta[1], 3),
-      huber: { beta: raw.beta.map((v) => round(v, 4)), sec: roundMap(raw.hier.sec), cat: roundMap(raw.hier.cat) },
+      huber: { beta: raw.beta.map((v) => round(v, 4)), sec: roundMap(raw.hier.sec) },
       stats: {
         med_growth: round(raw.st.med_growth, 2), med_age: Math.round(raw.st.med_age), min_age: round(raw.st.min_age, 1),
         board_med_growth: round(median(pre.map((p) => p.change_7d).filter(known)) || 0, 2), board_med_age: Math.round(median(pre.map((p) => p.age_days).filter(known)) || 365),
       },
-      sectors, categories,
+      sectors,
       band_low: round(Math.exp(quantile(oofRes, 0.25)), 2), band_high: round(Math.exp(quantile(oofRes, 0.75)), 2),
       band_p10: round(Math.exp(quantile(oofRes, 0.10)), 2), band_p90: round(Math.exp(quantile(oofRes, 0.90)), 2),
-      peer_median_usd: peerMed, platt: fitPlatt(oofPred, lbl),
+      odds: fitOdds(peers),
       _oof: { yAll, oofFlat, oofConst, oofPred },
     };
   }
 
   const curve = (tvl, cal) => Math.exp(cal.huber.beta[0] + cal.huber.beta[1] * Math.log(tvl / K.pivot_usd));
-  const categoryOf = (p, cal) => { const c = p.category || 'Other', s = sectorOf(c); return cal.categories[c] || { n: 0, sector: s, factor: cal.sectors[s] ? cal.sectors[s].factor : 1 }; };
 
   function score(p, cal) {
     const f = features(p, cal.stats), b = cal.huber.beta, c = p.category || 'Other';
@@ -174,13 +180,13 @@
     const usdCap = (v) => Math.max(1, Math.min(1e14, Math.round(v))), implied = usdCap(val);
     return {
       curve_usd: curveUsd, sector: sectorOf(c), category: round(Math.exp(hLog), 2), growth: round(gRaw, 3), age: round(ageRaw, 3), chains: round(chRaw, 3),
-      peer_odds: round(evalPlatt(cal.platt, logVal), 4), implied,
+      token_odds: round(oddsOf(cal.odds, p), 4), implied,
       low: usdCap(val * cal.band_low), high: usdCap(val * cal.band_high), p10: usdCap(val * cal.band_p10), p90: usdCap(val * cal.band_p90),
       per_1k: (implied * K.drop_share / p.tvl_usd) * 1000,
     };
   }
 
-  // Refit stability only: resamples live comparables and refits Huber; does not include per-token residual noise.
+  // Refit stability only (bootstrap of live comparables), not per-token residual noise.
   function bootstrapRanks(live, pre) {
     const r = rng32(K.boot_seed), n = live.length, draws = pre.map(() => []);
     for (let b = 0; b < K.boot_draws; b++) {
@@ -192,5 +198,5 @@
     return Object.fromEntries(pre.map((p, idx) => [p.slug, { rank_low: Math.max(1, Math.round(quantile(draws[idx], 0.10))), rank_high: Math.min(pre.length, Math.round(quantile(draws[idx], 0.90))) }]));
   }
 
-  root.RadarModel = { K, SECTORS, sectorOf, growthTilt, calibrate, score, curve, categoryOf, bootstrapRanks, fitRaw, predRaw, fitPlatt, evalPlatt, quantile, rng32, mean, round };
+  root.RadarModel = { K, SECTORS, sectorOf, growthTilt, calibrate, score, curve, bootstrapRanks, fitRaw, predRaw, fitOdds, oddsOf, ODDS, quantile, rng32, mean, round };
 })(globalThis);

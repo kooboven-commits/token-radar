@@ -1,15 +1,15 @@
-// Offline dashboard: loads window.RADAR (data.js), recomputes values via RadarModel.score (a-model.js)
-// and break-even farm plans via RadarFarm.plan (b-farm.js), verifying exact agreement with board.json.
+// Offline dashboard: recomputes values, odds (a-model.js) and farm plans (b-farm.js) from data.js;
+// checks exact agreement with board.json.
 (()=>{
 'use strict';
 const D=window.RADAR,M=window.RadarModel,F=window.RadarFarm,doc=document,$=id=>doc.getElementById(id),qsa=s=>doc.querySelectorAll(s);
 if(!D){$('title').textContent='No data yet: run main.ts to write data.js';return}
-const cal=D.calibration,K=M.K,N=D.counts,cv=cal.cv,isW=r=>r.listing==='watchlist';
+const cal=D.calibration,K=M.K,N=D.counts,cv=cal.cv,O=D.odds_cv,isW=r=>r.listing==='watchlist';
 D.rows.concat(D.live).forEach(p=>{p.category=p.category||'Other'});
 const rows=D.rows.map(r=>{const s=M.score(r,cal);return{...r,s,plan:F.plan(r,D.playbooks,s)}});
 const matched=rows.filter(r=>r.s.implied===r.implied_value_usd).length;
 const payRows=rows.filter(r=>r.plan.pays),payingCount=payRows.length,cleanPay=payRows.filter(r=>r.eligible),cleanPaying=cleanPay.length,watchPaying=payRows.filter(isW).length;
-const medNet=M.quantile(payRows.map(r=>r.plan.net),0.5),cleanMed=M.quantile(cleanPay.map(r=>r.plan.net),0.5),lowPay=payRows.filter(r=>(r.s.low*K.drop_share/r.tvl_usd)*r.plan.capital>=r.plan.fees).length;
+const medNet=M.quantile(payRows.map(r=>r.plan.net),0.5),cleanBeat=cleanPay.filter(r=>r.plan.beats_tbill),beatHour=M.quantile(cleanBeat.map(r=>r.plan.per_hour),0.5),lowPay=payRows.filter(r=>(r.s.low*K.drop_share/r.tvl_usd)*r.plan.capital>=r.plan.fees).length;
 const missCut=Math.round((1-cv.huber_5x5.miss_x/cv.const_5x5.miss_x)*100),qSpread=(cv.top_q_med_usd/(cv.bot_q_med_usd||1)).toFixed(1);
 const bySlug=Object.fromEntries(rows.map(r=>[r.slug,r])),comparables=D.live.filter(p=>p.comparable);
 
@@ -45,8 +45,9 @@ const boardCols=[
 ['growth','7d','desc',1,1,r=>r.change_7d,r=>el(`td.r.opt${tone(r.change_7d)}`,pct(r.change_7d))],
 ['age','Age','desc',1,1,r=>r.age_days,r=>el('td.r.opt',age(r.age_days))],
 ['value','Implied value','desc',1,0,r=>r.s.implied,r=>el('td',el('div.value',el('div.track',{'aria-hidden':'true'},el('i',{style:`width:${f1((r.s.implied/maxValue)*100)}%`})),el('div',el('b',usd(r.s.implied)),el('span.sub',`${short(r.s.low)}–${short(r.s.high)}`))))],
+['odds','Token odds','desc',1,0,r=>r.s.token_odds,r=>el('td.r',{title:'Peer token-on-record odds (readiness index, not a launch forecast)'},`${Math.round(r.s.token_odds*100)}%`,el('span.sub',`×value #${r.odds_weighted_rank}`))],
 ['be','Breaks even at','asc',1,0,r=>r.plan.break_even,r=>{const p=r.plan;return el('td.r',p.pays?[fmtD(p.break_even),el('span.tag.pays','Pays'),el('span.sub',`cap ${fmtD(p.limit)}`)]:p.break_even?[fmtD(p.break_even),el('span.sub',`above ${fmtD(p.limit)} cap`)]:['Points only',el('span.sub','fee > 10% yield')])}],
-['plan','Farm plan','desc',1,1,r=>r.plan.pays?r.plan.net:-1e6+r.plan.net,r=>{const p=r.plan,sub=`$${p.capital} probe (−$${f2(Math.abs(p.net))}) · ${p.hold_days}d`;return el('td.r.opt',p.pays?[`$${p.capital} · $${p.fees} fees`,el('span.sub.up',`+$${f2(p.net)} net · ${p.hold_days}d, ${hours(p.minutes)}`)]:[p.break_even?`Needs ${fmtD(p.break_even)}+ · $${p.fees} fee`:`Points probe · $${p.fees} fee`,el('span.sub',sub)])}],
+['plan','Farm plan','desc',1,1,r=>r.plan.pays?r.plan.net:-1e6+r.plan.net,r=>{const p=r.plan,sub=`$${p.capital} probe (−$${f2(Math.abs(p.net))}) · ${p.hold_days}d`;return el('td.r.opt',p.pays?[`${fmtD(p.capital)} · +$${f2(p.net)} net`,el(`span.sub${p.beats_tbill?'.up':''}`,p.beats_tbill?`$${f2(p.per_hour)}/h over T-bill`:'under T-bill')]:[p.break_even?`Needs ${fmtD(p.break_even)}+ · $${p.fees} fee`:`Points probe · $${p.fees} fee`,el('span.sub',sub)])}],
 ];
 const liveCols=[
 ['name','Protocol','asc',0,0,p=>p.name.toLowerCase(),p=>el('td.who',el('b',p.name),el('small',`${p.category} on ${chains(p)}`))],
@@ -136,14 +137,14 @@ const grSub=r.change_7d==null?'Unreported (× 1.00)':`${pct(r.change_7d)} vs ${p
 
 dialog.replaceChildren(
 el('div.d-head',el('div',el('h2',{id:'detail-title',tabindex:-1,autofocus:''},r.name),
-el('p',`Rank #${r.rank}/${rows.length} (refit stability #${r.rank_low}–#${r.rank_high}). ${r.category} (${s.sector}) on ${chTxt}. ${LISTING[r.listing]}.`)),
+el('p',`Rank #${r.rank}/${rows.length} (refit stability #${r.rank_low}–#${r.rank_high}; odds-weighted #${r.odds_weighted_rank}). ${r.category} (${s.sector}) on ${chTxt}. ${LISTING[r.listing]}.`)),
 navBtn(-1,'Previous'),navBtn(1,'Next'),el('button.plain',{type:'button',click:()=>dialog.close()},'Close')),
 el('div.d-body',
 el('section',el('h3','Implied valuation'),
 el('div.big',el('strong',usd(s.implied)),el('span',{title:'Held-out LOO error bands across live comparables'},`50% range: ${usd(s.low)}–${usd(s.high)} · 80%: ${short(s.p10)}–${short(s.p90)}`)),
 el('dl.pills',dlItems([
 ['Rank stability',`#${r.rank_low}–#${r.rank_high}`,'',`10–90% rank across ${K.boot_draws} refits; model stability only`],
-[`Odds ≥ ${short(cal.peer_median_usd)} cap`,`${Math.round(s.peer_odds*100)}%`,'','Monotonic Platt odds if trading; never predicts launch'],
+['Token odds (peers)',`${Math.round(s.token_odds*100)}%`,'',`Share of look-alike peers with a token on record (logistic, ${O.peers} peers, CV AUC ${f3(O.auc)}); not a launch forecast`],
 ['Breaks even at',p.break_even?fmtD(p.break_even):'Points only',p.pays?'up':'','Smallest deposit whose 10% pro-rata share clears fees'],
 ])),
 r.flag&&el('p.warn',`${r.flag}: ${r.flag_reason}`),
@@ -160,11 +161,11 @@ el('h3','Closest trading peers'),
 el('p.note',`${alike?`Nearest in ${r.category}: `:'Nearest overall: '}${near.map(x=>`${x.name} (${usd(x.tvl_usd)} TVL, ${usd(x.mcap_usd)} cap)`).join('; ')}.`),
 el('div.fit',fitChart(r,172))),
 el('section',el('h3',`Farm plan on ${p.chain} `,el(`span.tag.${p.pays?'pays':'trial'}`,p.pays?'Pays under cap':p.break_even?`Needs ${fmtD(p.break_even)} to break even`:'Points probe only')),
-el('dl.totals',dlItems([['Capital (at risk)',fmtD(p.capital)],['Fees (budget)',`$${p.fees}`],['Hands-on',hours(p.minutes)],['Hold',`${p.hold_days}d`]])),
+el('dl.totals',dlItems([['Capital (at risk)',fmtD(p.capital)],[`Fees · ${p.txs} tx`,`$${p.fees}`],[`Hands-on · ${p.hold_days}d`,hours(p.minutes)],['Net/h over T-bill',`${p.per_hour<0?'−':''}$${f2(Math.abs(p.per_hour))}`,p.per_hour>0?'up':'']])),
 el('p.plan-box',el('b','Break-even sizing: '),p.why),
 el('ol.steps',p.steps.map(t=>el('li',el('b',t.title),el('div',t.text),el('span','Cost: ',el('em',t.cost),'. Time: ',el('em',t.time),'.')))),
 el('div.pays',el('h3','10% pro-rata scenario & principal risk'),
-`At ${usd(s.implied)} and 10% pro-rata share, ${fmtD(p.capital)} yields ~${dUsd(dropMid)} (${dUsd(dropLow)} at 50%-low) vs $${p.fees} fees: ${gain>=0?`ahead by $${f2(gain)}`:`behind by $${f2(-gain)}`}. Modest margin for ${hours(p.minutes)} work; full ${fmtD(p.capital)} carries smart-contract, depeg and exit risk. Scenario only; not advice.`))));
+`At ${usd(s.implied)} and 10% pro-rata share, ${fmtD(p.capital)} yields ~${dUsd(dropMid)} (${dUsd(dropLow)} at 50%-low) vs $${p.fees} fees (${p.txs} tx at ~$${p.gas_tx} gas): ${gain>=0?`ahead by $${f2(gain)}`:`behind by $${f2(-gain)}`}. Same capital in T-bills (${F.TBILL*100}%/yr, assumed) earns $${f2(p.tbill)} over ${p.hold_days}d, so ${hours(p.minutes)} hands-on nets ${p.per_hour>0?`$${f2(p.per_hour)}/h over it`:'less than T-bills'}. Full ${fmtD(p.capital)} carries smart-contract, depeg and exit risk. Scenario only; not advice.`))));
 if(!dialog.open)dialog.showModal();dialog.scrollTop=0;
 }
 dialog.onclose=()=>{untip();state.p='';if(pushed){pushed=false;history.back()}else writeHash()};
@@ -182,38 +183,36 @@ const terms=()=>el('dl.terms',dlItems([
 function method(){
 const mRow=(n,m,hl,noRho)=>el(hl?'tr.hl':'tr',el('td',n),...[`${f2(m.miss_x)}×`,f3(m.mae),f3(m.rmse),f3(m.r2),noRho?'n/a':f3(m.spearman)].map(v=>el('td.r',v)));
 $('view-method').replaceChildren(
-el('h2','Plain-language guide'),
-el('p',`Implied value asks what each pre-token protocol would trade for if priced like the ${cal.comparables} live tokens here:`),
-el('dl.terms',dlItems([
-['Huber fit','Outlier-resistant log cap vs TVL fit (Huber IRLS, δ=0.8·MAD, L2) downweighting extreme tokens.'],
-['LOO bands','Hides each live token once, refits on the rest, and turns held-out misses into 50% & 80% ranges.'],
-['Platt odds',`Monotonic L2 map of value into P(cap ≥ ${short(cal.peer_median_usd)} | trades); never predicts launch.`],
-])),
-el('h2','Value model (radar-6)'),equation(),terms(),
+el('h2','Value model (radar-6)'),el('p',`Implied value: what each protocol's token would trade for if priced like the ${cal.comparables} live tokens here, record unchanged.`),equation(),terms(),
 el('p',`Growth is a stated ±20% tanh tilt, not a fitted slope. Age (floor ${Math.round(cal.stats.min_age)}d; undated flag) lowers value over time. Residuals pool at 6 sectors (n/(n+10)) rather than 27 sparse categories, cutting variance.`),
 el('h2',`Out-of-sample checks (n = ${cal.comparables})`),
-el('p','All terms, factors, LOO bands & Platt curves refit inside each fold. Nested 8×5-fold CV gives 2.85×–2.97× miss.'),
+el('p','Every term, factor and LOO band refits inside each fold.'),
 el('table',el('thead',el('tr',['Model','Typical miss','MAE','RMSE','R²','Spearman'].map((t,i)=>el(i?'th.r':'th',t)))),
 el('tbody',mRow('Constant median cap (LOO)',cv.const_loo,0,1),mRow('Constant median cap (5×5 CV)',cv.const_5x5,0,1),mRow('Flat mcap / TVL (LOO)',cv.flat_loo),mRow('Huber + growth tilt (LOO)',cv.huber_loo,1),mRow('Huber + growth tilt (5×5 CV)',cv.huber_5x5,1))),
-el('h2','Uncertainty & peer odds (5×5 CV)'),
+el('h2','Uncertainty (5×5 CV)'),
 el('table',el('tbody',[
 ['50% & 80% LOO bands',`${f1(cv.cov50*100)}% in 50% (${cal.band_low}×–${cal.band_high}×) · ${f1(cv.cov80*100)}% in 80% (${cal.band_p10}×–${cal.band_p90}×)`],
 ['Top-quartile ranking',`${f1(cv.top_q_prec*100)}% beat median vs ${f1(cv.bot_q_prec*100)}% bottom quartile (${usd(cv.top_q_med_usd)} vs ${usd(cv.bot_q_med_usd)} med cap, ${qSpread}× spread)`],
 ['Rank stability (10–90%)',`${K.boot_draws} refits — model stability only; per-token noise widens #1 to ~5–130`],
-['Platt peer odds',`Brier ${f4(cv.brier)} vs ${f4(cv.brier_base)} base · ECE ${f4(cv.ece)} · AUC ${f3(cv.auc)} CV (LOO 90% CI ${f2(cv.auc_ci[0])}–${f2(cv.auc_ci[1])})`],
+].map(kvRow))),
+el('h2',`Token-on-record odds (${O.reps}×${O.folds} stratified CV, ${O.peers} peers)`),
+el('p',`Peers: every protocol the house product rule keeps (${O.with_token} with a token, ${O.peers-O.with_token} without: the board). L2 logistic on TVL, age, growth, chains (count, reach, flags) and shrunk category log-odds, all refit per fold. A readiness index, never a launch forecast; ranks use value alone, odds × value is a second sort.`),
+el('table',el('tbody',[
+['Held-out AUC',`${f3(O.auc)} ± ${f3(O.auc_sd)} (TVL alone ${f3(O.tvl_only_auc)})`],
+['Brier · ECE · log loss',`${f3(O.brier)} vs ${f3(O.brier_base)} base · ${f3(O.ece)} · ${f3(O.log_loss)}`],
+['AUC drop per factor (held out)',O.ablation.map(a=>`${a.group} ${a.drop>=0?'−':'+'}${f3(Math.abs(a.drop))}`).join(' · ')],
+['Spearman vs value (board)',f3(O.board_odds_vs_value_spearman)],
 ].map(kvRow))),
 el('h2','Break-even pro-rata farm planner'),
-el('p',`6–7 costed steps/row. At 10% pro-rata (0.10×implied/TVL) and cap min($1k, 0.1% TVL), halved <180d, fees test $50 steps from $100. Paying rows (${payingCount}/${rows.length}; ${cleanPaying}/${N.clean} clean; ${watchPaying}/${N.watchlist} watchlist; med net +$${f2(medNet)}; ${lowPay}/${payingCount} clear fees at 50%-low) size for peak net in cap. Higher break-evens state exact capital (≤$50k, or fees >10% yield) + $100 probe. Full deposit at risk; not advice.`),
+el('p',`6–7 steps/row, each with fee, tx count and minutes. At 10% pro-rata (0.10×implied/TVL) and cap min($1k, 0.1% TVL), halved <180d, sizes test $50 steps from $100. Paying rows (${payingCount}/${rows.length}; ${cleanPaying}/${N.clean} clean; ${watchPaying}/${N.watchlist} watchlist; med net +$${f2(medNet)}; ${lowPay}/${payingCount} clear fees at 50%-low) size for peak net; ${cleanBeat.length} clean also beat ${F.TBILL*100}% T-bills on the same capital (median $${f2(beatHour)}/h). Others state exact break-even (≤$50k) + $100 probe. Not advice.`),
 el('h2','Eligibility rules & snapshot limits'),
-el('p',`Generic snapshot fields only (mcap, gecko_id, symbol, category, chains, ticker syntax) — zero hardcoded names. ${N.flagged} flagged rows (${N.flagged_watchlist} watchlist caveats for ${N.watchlist}/${N.watchlist} coverage + ${N.off_list} off-list parent rows) stay ranked with badges and are hidden by default ("Clean only"). Off-record tokens on unrelated chains remain a snapshot limit.`),
+el('p',`Generic snapshot fields only — zero hardcoded names. The house's watchlist product rule is applied at every TVL; stricter screens flag, never drop: ${N.flagged} flagged rows stay ranked with a caveat and are hidden by default ("Clean only").`),
 el('table',el('tbody',[
 ['Snapshot protocols',N.protocols],
-['Live tokens on record (Token trades)',`−${N.live}`],
-['Bridges, wrappers, CEXs, staking & versioned',`−${N.product}`],
-['Same-family live token',`−${N.family}`],
-['Pegged-asset ticker (e.g. thUSD, avUSD)',`−${N.pegged}`],
-['Chain-native module/subnet (matches chain)',`−${N.chain_native}`],
-[`Ranked (${N.clean} clean + ${N.flagged} flagged: ${N.flagged_watchlist} watchlist caveats, ${N.off_list} parent; ${N.watchlist_covered}/${N.watchlist} watchlist, ${N.early} early)`,N.ranked],
+['Token on record (Token trades)',`−${N.live}`],
+['House product rule: bridges, LST/LRT, CEX, versioned, wrapped/staked',`−${N.product}`],
+[`Ranked: ${N.watchlist_covered}/${N.watchlist} watchlist, ${N.early} below floor, ${N.off_list} with parent`,N.ranked],
+[`Flagged: ${N.family} family token, ${N.pegged} pegged, ${N.chain_native} chain-native, ${N.wrapper} wrapper, ${N.parent} parent`,N.flagged],
 ].map(kvRow))),
 el('p',`Recomputed ${matched}/${rows.length} rows on load — exact match with board.json.`));
 }
@@ -252,7 +251,7 @@ const go=()=>{
 const live=state.tab==='live';
 $('title').textContent=live?'Protocols with a live token on record':`${N.ranked} pre-token protocols ranked by implied token value`;
 $('lede').textContent=live?`Kept off the ranking. The ${cal.comparables} non-product tokens with a market cap train the outlier-resistant (Huber) size curve and sector factors.`
-:`${N.clean} clean + ${N.flagged} flagged (${N.flagged_watchlist} watchlist caveats, ${N.off_list} parent) · Huber on ${cal.comparables} live tokens: ${missCut}% tighter (${f2(cv.huber_5x5.miss_x)}× vs ${f2(cv.const_5x5.miss_x)}× CV; ${Math.round(cv.top_q_prec*100)}% top-Q beat med).`;
+:`${N.watchlist_covered}/${N.watchlist} watchlist · ${N.clean} clean + ${N.flagged} flagged · ranked by value alone; token odds are a peer readiness index, never a launch forecast. All metrics held out.`;
 draw();
 };
 
@@ -265,7 +264,7 @@ build($('picks'),[0,pickCard(top.eligible?`#1 clean implied value${top.rank>1?` 
 
 $('stamp').textContent=`DefiLlama snapshot, ${new Date(`${D.as_of}T00:00:00Z`).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'})}`;
 $('n-board').textContent=N.ranked;$('n-live').textContent=N.live;
-build($('stats'),[0,dlItems([[`Watchlist · ${N.clean} clean`,`${N.watchlist_covered} of ${N.watchlist}`,'',`${N.clean} clean pre-token + ${N.flagged} flagged (${N.flagged_watchlist} watchlist caveats, ${N.off_list} parent)`],['Pre-token TVL',usd(rows.reduce((t,r)=>t+r.tvl_usd,0))],[`5-fold error (−${missCut}%)`,`${f2(cv.huber_5x5.miss_x)}× vs ${f2(cv.const_5x5.miss_x)}×`,'hi','Median out-of-sample error vs guessing median cap'],[`Clean pay in cap (+$${Math.round(cleanMed)} med)`,`${cleanPaying} of ${N.clean}`,'',`${cleanPaying}/${N.clean} clean (${payingCount}/${rows.length} all) pay inside $1k cap ($500 <180d); clean median net +$${f2(cleanMed)}`]])]);
+build($('stats'),[0,dlItems([[`${N.protocols} accounted: ${N.live} token, ${N.product} product`,`${N.ranked} ranked`],[`Value miss, 5×5 CV (n=${cal.comparables})`,`${f2(cv.huber_5x5.miss_x)}× vs ${f2(cv.const_5x5.miss_x)}×`,'hi',`${missCut}% tighter than guessing the median cap`],[`Token odds AUC · Brier ${f3(O.brier)}`,f3(O.auc),'',`${O.reps}×${O.folds} CV on ${O.peers} peers; Brier base ${f3(O.brier_base)}`],[`Clean beat T-bills ($${Math.round(beatHour)}/h med)`,`${cleanBeat.length} of ${N.clean}`,'',`Net after fees and ${F.TBILL*100}% T-bill hurdle on the same capital`]])]);
 build($('formula'),[0,el('h2','How values are estimated'),equation(),el('dl.cv-strip',dlItems([['5-fold error',`${f2(cv.huber_5x5.miss_x)}×`],['Top-Q beat med',`${f1(cv.top_q_prec*100)}%`],['50% band hits',`${f1(cv.cov50*100)}%`]])),terms()]);
 $('fit-note').textContent=`${cal.comparables} live comparables; shaded band is the 50% leave-one-out range (${cal.band_low}×–${cal.band_high}×) — half of held-out tokens land inside it.`;
 $('fit-chart').append(fitChart(null,290));
